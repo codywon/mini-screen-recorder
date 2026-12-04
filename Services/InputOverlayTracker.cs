@@ -41,14 +41,14 @@ internal sealed record InputOverlaySnapshot(
 
 internal sealed class InputOverlayState
 {
-    public const long RippleDurationMs = 380;
+    public const long RippleDurationMs = 460;
     public const long ReleaseRippleDurationMs = 260;
     public const long DragThresholdHoldMs = 220;
     public const long KeyHoldMs = 1400;
     public const long KeyFadeMs = 320;
     public const long RepeatFoldWindowMs = 1200;
     public const long TextRunMergeWindowMs = 900;
-    public const int MaxTextRunChars = 18;
+    public const int MaxTextRunChars = 20;
     public const int MaxVisibleKeystrokes = 3;
     public const int MaxActiveRipples = 12;
 
@@ -95,7 +95,7 @@ internal sealed class InputOverlayState
         }
     }
 
-    public void OnKeyDown(uint vk, uint modifiers, long nowMs, bool isPasswordFocused = false)
+    public void OnKeyDown(uint vk, uint modifiers, long nowMs, bool isPasswordFocused = false, bool capsLock = false)
     {
         if (_options.KeystrokeMode == KeystrokeDisplayMode.Off) return;
         if (IsPureModifierKey(vk)) return;
@@ -122,15 +122,17 @@ internal sealed class InputOverlayState
         if (_options.KeystrokeMode == KeystrokeDisplayMode.AllKeys &&
             !hasComboMod &&
             !isSpecial &&
-            TryFormatPrintableKey(vk, (modifiers & Win32Interop.MOD_SHIFT) != 0, out string printable))
+            TryFormatPrintableKey(vk, (modifiers & Win32Interop.MOD_SHIFT) != 0, capsLock, out string printable))
         {
             string charToken = isPasswordFocused ? "•" : printable;
             if (_keyEntries.Count > 0 &&
                 _keyEntries[^1].IsTextRun &&
-                nowMs - _keyEntries[^1].LastUpdatedMs <= TextRunMergeWindowMs &&
-                _keyEntries[^1].KeyCaps[0].Length < MaxTextRunChars)
+                nowMs - _keyEntries[^1].LastUpdatedMs <= TextRunMergeWindowMs)
             {
-                _keyEntries[^1].KeyCaps = [_keyEntries[^1].KeyCaps[0] + charToken];
+                string existing = _keyEntries[^1].KeyCaps[0];
+                bool scrolled = existing.StartsWith('…');
+                string raw = scrolled ? existing[1..] + charToken : existing + charToken;
+                _keyEntries[^1].KeyCaps = [scrolled || raw.Length > MaxTextRunChars ? "…" + raw[^(MaxTextRunChars - 1)..] : raw];
                 _keyEntries[^1].LastUpdatedMs = nowMs;
                 return;
             }
@@ -277,7 +279,8 @@ internal sealed class InputOverlayState
         0x10 or 0xA0 or 0xA1 or // Shift
         0x11 or 0xA2 or 0xA3 or // Ctrl
         0x12 or 0xA4 or 0xA5 or // Alt
-        0x5B or 0x5C;           // Win
+        0x5B or 0x5C or         // Win
+        0x14;                   // CapsLock
 
     private static bool IsSpecialOrFunctionKey(uint vk) =>
         (vk is >= 0x70 and <= 0x87) || // F1-F24
@@ -320,11 +323,13 @@ internal sealed class InputOverlayState
         _ => HotkeyFormatter.FormatVirtualKey(vk)
     };
 
-    private static bool TryFormatPrintableKey(uint vk, bool shift, out string text)
+    private static bool TryFormatPrintableKey(uint vk, bool shift, bool capsLock, out string text)
     {
         if (vk is >= 0x41 and <= 0x5A)
         {
-            text = ((char)vk).ToString();
+            bool upper = shift ^ capsLock;
+            char ch = (char)(upper ? vk : vk + 32);
+            text = ch.ToString();
             return true;
         }
         if (vk is >= 0x30 and <= 0x39)
@@ -360,7 +365,7 @@ internal sealed class InputOverlayState
 
         text = vk switch
         {
-            0x20 => "␣",
+            0x20 => " ",
             0xC0 => shift ? "~" : "`",
             0xBD => shift ? "_" : "-",
             0xBB => shift ? "+" : "=",
@@ -400,6 +405,7 @@ internal sealed class InputOverlayTracker : IDisposable
         int ScreenY,
         uint VirtualKey,
         uint Modifiers,
+        bool CapsLock,
         long TimestampMs);
 
     private readonly RecordingInputOverlayOptions _options;
@@ -470,7 +476,7 @@ internal sealed class InputOverlayTracker : IDisposable
                     }
                     bool pwd = _options.KeystrokeMode == KeystrokeDisplayMode.AllKeys &&
                                (_isPasswordFocused || Win32Interop.IsFocusedWindowPasswordEdit());
-                    _state.OnKeyDown(ev.VirtualKey, ev.Modifiers, ev.TimestampMs, pwd);
+                    _state.OnKeyDown(ev.VirtualKey, ev.Modifiers, ev.TimestampMs, pwd, ev.CapsLock);
                     break;
                 case RawEventKind.KeyUp:
                     _state.OnKeyUp(ev.VirtualKey);
@@ -596,6 +602,7 @@ internal sealed class InputOverlayTracker : IDisposable
                     info.pt.Y,
                     0,
                     0,
+                    false,
                     _clock.ElapsedMilliseconds));
             }
         }
@@ -615,6 +622,7 @@ internal sealed class InputOverlayTracker : IDisposable
             {
                 var info = Marshal.PtrToStructure<Win32Interop.KBDLLHOOKSTRUCT>(lParam);
                 uint mods = isDown ? ReadCurrentModifiers() : 0;
+                bool capsLock = isDown && (Win32Interop.GetKeyState(0x14) & 0x0001) != 0;
                 _rawQueue.Enqueue(new RawInputEvent(
                     isDown ? RawEventKind.KeyDown : RawEventKind.KeyUp,
                     MouseClickButton.Left,
@@ -622,6 +630,7 @@ internal sealed class InputOverlayTracker : IDisposable
                     0,
                     info.vkCode,
                     mods,
+                    capsLock,
                     _clock.ElapsedMilliseconds));
             }
         }

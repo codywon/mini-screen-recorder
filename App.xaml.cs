@@ -680,7 +680,7 @@ public partial class App : Wpf.Application
             shortcutState.OnMouseButtonUp(MouseClickButton.Left, 120, 90, 150);
             shortcutState.OnMouseButtonDown(MouseClickButton.Right, 180, 110, 200);
             shortcutState.OnMouseButtonUp(MouseClickButton.Right, 180, 110, 480); // >=220ms generates release ripple
-            InputOverlaySnapshot clickSnap = shortcutState.CaptureSnapshot(500);
+            InputOverlaySnapshot clickSnap = shortcutState.CaptureSnapshot(580);
             bool mouseStateOk = clickSnap.ShowMouseClicks &&
                                 clickSnap.HeldButton is null &&
                                 clickSnap.Ripples.Count == 2 &&
@@ -712,16 +712,42 @@ public partial class App : Wpf.Application
                 ShowMouseCursor: true,
                 ShowMouseClicks: false,
                 KeystrokeMode: KeystrokeDisplayMode.AllKeys));
-            allKeyState.OnKeyDown(0x48, 0, 100); // H
+            allKeyState.OnKeyDown(0x48, Win32Interop.MOD_SHIFT, 100); // H
             allKeyState.OnKeyUp(0x48);
-            allKeyState.OnKeyDown(0x49, 0, 180); // I
+            allKeyState.OnKeyDown(0x49, 0, 180); // i
             allKeyState.OnKeyUp(0x49);
+            allKeyState.OnKeyDown(0x20, 0, 220); // space
+            allKeyState.OnKeyUp(0x20);
+            allKeyState.OnKeyDown(0x14, 0, 230); // CapsLock ignored without breaking bubble
+            allKeyState.OnKeyUp(0x14);
+            allKeyState.OnKeyDown(0x43, 0, 240, capsLock: true); // C
+            allKeyState.OnKeyUp(0x43);
+            allKeyState.OnKeyDown(0x44, Win32Interop.MOD_SHIFT, 250, capsLock: true); // d (Shift ^ CapsLock)
+            allKeyState.OnKeyUp(0x44);
             allKeyState.OnKeyDown(0x41, 0, 260, isPasswordFocused: true); // masked •
             allKeyState.OnKeyUp(0x41);
             InputOverlaySnapshot allKeySnap = allKeyState.CaptureSnapshot(300);
             bool allKeysOk = allKeySnap.Keystrokes.Count == 1 &&
                              allKeySnap.Keystrokes[0].IsTextRun &&
-                             allKeySnap.Keystrokes[0].KeyCaps[0] == "HI•";
+                             allKeySnap.Keystrokes[0].KeyCaps[0] == "Hi Cd•";
+
+            // Long typing left-scroll ("…" prefix capped at MaxTextRunChars) + CapsLock XOR Shift
+            var scrollKeyState = new InputOverlayState(new RecordingInputOverlayOptions(
+                ShowMouseCursor: true,
+                ShowMouseClicks: false,
+                KeystrokeMode: KeystrokeDisplayMode.AllKeys));
+            long ts = 100;
+            for (int k = 0; k < 24; k++)
+            {
+                scrollKeyState.OnKeyDown((uint)(0x41 + (k % 26)), 0, ts, capsLock: k == 0);
+                scrollKeyState.OnKeyUp((uint)(0x41 + (k % 26)));
+                ts += 60;
+            }
+            InputOverlaySnapshot scrollSnap = scrollKeyState.CaptureSnapshot(ts);
+            allKeysOk &= scrollSnap.Keystrokes.Count == 1 &&
+                         scrollSnap.Keystrokes[0].IsTextRun &&
+                         scrollSnap.Keystrokes[0].KeyCaps[0].Length == InputOverlayState.MaxTextRunChars &&
+                         scrollSnap.Keystrokes[0].KeyCaps[0].StartsWith('…');
 
             int drawnOverlayPixels = 0;
             int leftCornerPixels = 0;
@@ -737,11 +763,11 @@ public partial class App : Wpf.Application
                     HeldButton: new ActiveMouseHold(MouseClickButton.Left, 150),
                     Ripples:
                     [
-                        new MouseRipple(260, 150, MouseClickButton.Left, 100, 380, false),
-                        new MouseRipple(340, 140, MouseClickButton.Right, 120, 380, false)
+                        new MouseRipple(260, 150, MouseClickButton.Left, 100, InputOverlayState.RippleDurationMs, false),
+                        new MouseRipple(340, 140, MouseClickButton.Right, 120, InputOverlayState.RippleDurationMs, false)
                     ],
                     Keystrokes: keySnap.Keystrokes,
-                    NowMs: 220,
+                    NowMs: 240,
                     KeystrokePosition: KeystrokeHudPosition.BottomRight);
 
                 overlayRenderer.DrawMouseEffectsOnGraphics(overlayG, 0, 0, 640, 360, renderSnap, 260, 150, cursorVisible: true);
