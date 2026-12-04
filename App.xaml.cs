@@ -166,6 +166,7 @@ public partial class App : Wpf.Application
         if (defaultCfg.Fps != 60 || defaultCfg.AudioMode != AudioCaptureMode.Both ||
             !defaultCfg.ShowMouseCursor || defaultCfg.ShowMouseClicks ||
             defaultCfg.KeystrokeMode != KeystrokeDisplayMode.Off ||
+            defaultCfg.KeystrokePosition != KeystrokeHudPosition.BottomRight ||
             defaultShotKey != "F1" || defaultRecKey != "Shift+F1" ||
             string.IsNullOrWhiteSpace(defaultCfg.ScreenshotDirectory))
         {
@@ -194,6 +195,7 @@ public partial class App : Wpf.Application
                 ShowMouseCursor = false,
                 ShowMouseClicks = true,
                 KeystrokeMode = KeystrokeDisplayMode.AllKeys,
+                KeystrokePosition = KeystrokeHudPosition.BottomLeft,
                 OutputDirectory = tempRoot,
                 ScreenshotDirectory = tempRoot
             };
@@ -207,7 +209,8 @@ public partial class App : Wpf.Application
                 reloaded.AudioMode == AudioCaptureMode.Both &&
                 !reloaded.ShowMouseCursor &&
                 reloaded.ShowMouseClicks &&
-                reloaded.KeystrokeMode == KeystrokeDisplayMode.AllKeys)
+                reloaded.KeystrokeMode == KeystrokeDisplayMode.AllKeys &&
+                reloaded.KeystrokePosition == KeystrokeHudPosition.BottomLeft)
             {
                 Pass("配置持久化", $"fps={reloaded.Fps}, audio={reloaded.AudioMode}, shotVk=0x{reloaded.ScreenshotVirtualKey:X2}");
             }
@@ -721,8 +724,9 @@ public partial class App : Wpf.Application
                              allKeySnap.Keystrokes[0].KeyCaps[0] == "HI•";
 
             int drawnOverlayPixels = 0;
+            int leftCornerPixels = 0;
             int narrowOverlayPixels = 0;
-            using (var overlayBmp = new Drawing.Bitmap(320, 200, DrawingImaging.PixelFormat.Format32bppArgb))
+            using (var overlayBmp = new Drawing.Bitmap(640, 360, DrawingImaging.PixelFormat.Format32bppArgb))
             using (var overlayG = Drawing.Graphics.FromImage(overlayBmp))
             using (var overlayRenderer = new InputOverlayRenderer())
             {
@@ -732,30 +736,43 @@ public partial class App : Wpf.Application
                     HeldButton: new ActiveMouseHold(MouseClickButton.Left, 150),
                     Ripples:
                     [
-                        new MouseRipple(160, 100, MouseClickButton.Left, 100, 360, false),
-                        new MouseRipple(210, 90, MouseClickButton.Right, 120, 360, false)
+                        new MouseRipple(260, 150, MouseClickButton.Left, 100, 380, false),
+                        new MouseRipple(340, 140, MouseClickButton.Right, 120, 380, false)
                     ],
                     Keystrokes: keySnap.Keystrokes,
-                    NowMs: 220);
+                    NowMs: 220,
+                    KeystrokePosition: KeystrokeHudPosition.BottomRight);
 
-                overlayRenderer.DrawMouseEffectsOnGraphics(overlayG, 0, 0, 320, 200, renderSnap, 160, 100, cursorVisible: true);
-                overlayRenderer.DrawKeystrokeHudOnGraphics(overlayG, 320, 200, renderSnap);
+                overlayRenderer.DrawMouseEffectsOnGraphics(overlayG, 0, 0, 640, 360, renderSnap, 260, 150, cursorVisible: true);
+                overlayRenderer.DrawKeystrokeHudOnGraphics(overlayG, 640, 360, renderSnap);
 
-                for (int py = 0; py < 200; py += 2)
+                for (int py = 0; py < 360; py += 3)
                 {
-                    for (int px = 0; px < 320; px += 2)
+                    for (int px = 0; px < 640; px += 3)
                     {
                         Drawing.Color c = overlayBmp.GetPixel(px, py);
                         if (c.R > 8 || c.G > 8 || c.B > 8) drawnOverlayPixels++;
                     }
                 }
 
-                // Narrow region should drop older keystroke and keep newest centered without overflowing.
+                // Bottom-left corner placement
                 overlayG.Clear(Drawing.Color.Black);
-                overlayRenderer.DrawKeystrokeHudOnGraphics(overlayG, 150, 120, renderSnap);
-                for (int py = 70; py < 120; py += 2)
+                overlayRenderer.DrawKeystrokeHudOnGraphics(overlayG, 640, 360, renderSnap with { KeystrokePosition = KeystrokeHudPosition.BottomLeft });
+                for (int py = 200; py < 360; py += 2)
                 {
-                    for (int px = 0; px < 150; px += 2)
+                    for (int px = 0; px < 260; px += 2)
+                    {
+                        Drawing.Color c = overlayBmp.GetPixel(px, py);
+                        if (c.R > 8 || c.G > 8 || c.B > 8) leftCornerPixels++;
+                    }
+                }
+
+                // Narrow region should fit cleanly without throwing or clipping.
+                overlayG.Clear(Drawing.Color.Black);
+                overlayRenderer.DrawKeystrokeHudOnGraphics(overlayG, 180, 140, renderSnap);
+                for (int py = 60; py < 140; py += 2)
+                {
+                    for (int px = 0; px < 180; px += 2)
                     {
                         Drawing.Color c = overlayBmp.GetPixel(px, py);
                         if (c.R > 8 || c.G > 8 || c.B > 8) narrowOverlayPixels++;
@@ -771,7 +788,7 @@ public partial class App : Wpf.Application
             shortcutState.OnKeyDown(0x42, Win32Interop.MOD_CONTROL, 1430);
             InputOverlaySnapshot afterReconcileKey = shortcutState.CaptureSnapshot(1440);
             bool reconcileOk = reconciledSnap.HeldButton is null &&
-                               afterReconcileKey.Keystrokes.Count == 2 &&
+                               afterReconcileKey.Keystrokes.Count == 3 &&
                                afterReconcileKey.Keystrokes[^1].RepeatCount == 2;
 
             bool trackerLifecycleOk;
@@ -793,13 +810,13 @@ public partial class App : Wpf.Application
                               !Win32Interop.IsPasswordEditWindow("Edit", 0x0000L);
 
             if (mouseStateOk && mouseExpiredOk && shortcutStateOk && allKeysOk &&
-                drawnOverlayPixels > 120 && narrowOverlayPixels > 40 && reconcileOk && trackerLifecycleOk && pwdClassOk)
+                drawnOverlayPixels > 120 && leftCornerPixels > 60 && narrowOverlayPixels > 40 && reconcileOk && trackerLifecycleOk && pwdClassOk)
             {
                 Pass("录屏键鼠可视化状态机与矢量渲染", $"ripples=OK, shortcuts=OK, allKeys=OK, tracker=OK, pixels={drawnOverlayPixels}");
             }
             else
             {
-                Fail("录屏键鼠可视化状态机与矢量渲染", $"mouse={mouseStateOk}/{mouseExpiredOk}, shortcuts={shortcutStateOk}, allKeys={allKeysOk}, narrow={narrowOverlayPixels}, reconcile={reconcileOk}, tracker={trackerLifecycleOk}, pwdClass={pwdClassOk}");
+                Fail("录屏键鼠可视化状态机与矢量渲染", $"mouse={mouseStateOk}/{mouseExpiredOk}, shortcuts={shortcutStateOk}, allKeys={allKeysOk}, left={leftCornerPixels}, narrow={narrowOverlayPixels}, reconcile={reconcileOk}, tracker={trackerLifecycleOk}, pwdClass={pwdClassOk}");
             }
         }
         finally

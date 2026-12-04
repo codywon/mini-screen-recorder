@@ -36,11 +36,12 @@ internal sealed record InputOverlaySnapshot(
     ActiveMouseHold? HeldButton,
     IReadOnlyList<MouseRipple> Ripples,
     IReadOnlyList<KeystrokeHudItem> Keystrokes,
-    long NowMs);
+    long NowMs,
+    KeystrokeHudPosition KeystrokePosition = KeystrokeHudPosition.BottomRight);
 
 internal sealed class InputOverlayState
 {
-    public const long RippleDurationMs = 360;
+    public const long RippleDurationMs = 380;
     public const long ReleaseRippleDurationMs = 260;
     public const long DragThresholdHoldMs = 220;
     public const long KeyHoldMs = 1400;
@@ -48,7 +49,7 @@ internal sealed class InputOverlayState
     public const long RepeatFoldWindowMs = 1200;
     public const long TextRunMergeWindowMs = 900;
     public const int MaxTextRunChars = 18;
-    public const int MaxVisibleKeystrokes = 2;
+    public const int MaxVisibleKeystrokes = 3;
     public const int MaxActiveRipples = 12;
 
     private sealed class MutableKeyEntry
@@ -250,7 +251,8 @@ internal sealed class InputOverlayState
             _heldButton,
             ripplesCopy,
             keystrokesCopy,
-            nowMs);
+            nowMs,
+            _options.KeystrokePosition);
     }
 
     private void AddRipple(MouseRipple ripple)

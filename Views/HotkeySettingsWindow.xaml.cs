@@ -22,9 +22,13 @@ public partial class HotkeySettingsWindow : Wpf.Window
     private CaptureTarget _capturing = CaptureTarget.None;
 
     internal int SelectedFps { get; private set; }
+    internal AudioCaptureMode SelectedAudioMode { get; private set; }
     internal bool ShowMouseCursor { get; private set; }
     internal bool ShowMouseClicks { get; private set; }
     internal KeystrokeDisplayMode KeystrokeMode { get; private set; }
+    internal KeystrokeHudPosition SelectedKeystrokePosition { get; private set; }
+    internal bool AutoStartEnabled { get; private set; }
+    internal CloseButtonBehavior SelectedCloseBehavior { get; private set; }
     internal uint RecordModifiers { get; private set; }
     internal uint RecordVirtualKey { get; private set; }
     internal uint ToggleUiModifiers { get; private set; }
@@ -34,9 +38,13 @@ public partial class HotkeySettingsWindow : Wpf.Window
 
     internal HotkeySettingsWindow(
         int fps,
+        AudioCaptureMode audioMode,
         bool showMouseCursor,
         bool showMouseClicks,
         KeystrokeDisplayMode keystrokeMode,
+        KeystrokeHudPosition keystrokePosition,
+        bool autoStartEnabled,
+        CloseButtonBehavior closeBehavior,
         uint recordModifiers,
         uint recordVirtualKey,
         uint toggleUiModifiers,
@@ -48,9 +56,13 @@ public partial class HotkeySettingsWindow : Wpf.Window
         InitializeComponent();
 
         SelectedFps = AppConfig.SupportedFps.Contains(fps) ? fps : 60;
+        SelectedAudioMode = audioMode;
         ShowMouseCursor = showMouseCursor;
         ShowMouseClicks = showMouseClicks;
         KeystrokeMode = keystrokeMode;
+        SelectedKeystrokePosition = keystrokePosition;
+        AutoStartEnabled = autoStartEnabled;
+        SelectedCloseBehavior = closeBehavior;
         RecordModifiers = recordModifiers;
         RecordVirtualKey = recordVirtualKey;
         ToggleUiModifiers = toggleUiModifiers;
@@ -70,6 +82,11 @@ public partial class HotkeySettingsWindow : Wpf.Window
         Fps30Btn.Tag = SelectedFps == 30 ? "Selected" : null;
         Fps60Btn.Tag = SelectedFps == 60 ? "Selected" : null;
 
+        AudioNoneBtn.Tag = SelectedAudioMode == AudioCaptureMode.None ? "Selected" : null;
+        AudioSysBtn.Tag = SelectedAudioMode == AudioCaptureMode.System ? "Selected" : null;
+        AudioMicBtn.Tag = SelectedAudioMode == AudioCaptureMode.Microphone ? "Selected" : null;
+        AudioBothBtn.Tag = SelectedAudioMode == AudioCaptureMode.Both ? "Selected" : null;
+
         ShowMouseCursorCheck.IsChecked = ShowMouseCursor;
         ShowMouseClicksCheck.IsChecked = ShowMouseClicks;
 
@@ -77,12 +94,23 @@ public partial class HotkeySettingsWindow : Wpf.Window
         KeyShortcutsBtn.Tag = KeystrokeMode == KeystrokeDisplayMode.ShortcutsOnly ? "Selected" : null;
         KeyAllBtn.Tag = KeystrokeMode == KeystrokeDisplayMode.AllKeys ? "Selected" : null;
 
+        bool keystrokeActive = KeystrokeMode != KeystrokeDisplayMode.Off;
+        KeyPosRow.IsEnabled = keystrokeActive;
+        KeyPosRow.Opacity = keystrokeActive ? 1.0 : 0.45;
+        PosBottomRightBtn.Tag = SelectedKeystrokePosition == KeystrokeHudPosition.BottomRight ? "Selected" : null;
+        PosBottomLeftBtn.Tag = SelectedKeystrokePosition == KeystrokeHudPosition.BottomLeft ? "Selected" : null;
+
         KeystrokeHintText.Text = KeystrokeMode switch
         {
             KeystrokeDisplayMode.ShortcutsOnly => "推荐：仅显示组合键与功能键（如 Ctrl+C、↵），不录普通打字与密码",
             KeystrokeDisplayMode.AllKeys => "显示全部按键，输入焦点的密码框将自动遮蔽为 •",
             _ => "已关闭键盘输入显示"
         };
+
+        AutoStartCheck.IsChecked = AutoStartEnabled;
+        CloseAskBtn.Tag = SelectedCloseBehavior == CloseButtonBehavior.Ask ? "Selected" : null;
+        CloseTrayBtn.Tag = SelectedCloseBehavior == CloseButtonBehavior.MinimizeToTray ? "Selected" : null;
+        CloseExitBtn.Tag = SelectedCloseBehavior == CloseButtonBehavior.Exit ? "Selected" : null;
     }
 
     private void CancelHotkeyCapture()
@@ -104,6 +132,16 @@ public partial class HotkeySettingsWindow : Wpf.Window
         RefreshOverlayAndFpsUi();
     }
 
+    private void AudioBtn_Click(object sender, Wpf.RoutedEventArgs e)
+    {
+        CancelHotkeyCapture();
+        if (ReferenceEquals(sender, AudioNoneBtn)) SelectedAudioMode = AudioCaptureMode.None;
+        else if (ReferenceEquals(sender, AudioSysBtn)) SelectedAudioMode = AudioCaptureMode.System;
+        else if (ReferenceEquals(sender, AudioMicBtn)) SelectedAudioMode = AudioCaptureMode.Microphone;
+        else SelectedAudioMode = AudioCaptureMode.Both;
+        RefreshOverlayAndFpsUi();
+    }
+
     private void OverlayOptionCheck_Click(object sender, Wpf.RoutedEventArgs e)
     {
         CancelHotkeyCapture();
@@ -117,6 +155,30 @@ public partial class HotkeySettingsWindow : Wpf.Window
         if (ReferenceEquals(sender, KeyShortcutsBtn)) KeystrokeMode = KeystrokeDisplayMode.ShortcutsOnly;
         else if (ReferenceEquals(sender, KeyAllBtn)) KeystrokeMode = KeystrokeDisplayMode.AllKeys;
         else KeystrokeMode = KeystrokeDisplayMode.Off;
+        RefreshOverlayAndFpsUi();
+    }
+
+    private void KeyPosBtn_Click(object sender, Wpf.RoutedEventArgs e)
+    {
+        CancelHotkeyCapture();
+        SelectedKeystrokePosition = ReferenceEquals(sender, PosBottomLeftBtn)
+            ? KeystrokeHudPosition.BottomLeft
+            : KeystrokeHudPosition.BottomRight;
+        RefreshOverlayAndFpsUi();
+    }
+
+    private void GeneralOptionCheck_Click(object sender, Wpf.RoutedEventArgs e)
+    {
+        CancelHotkeyCapture();
+        AutoStartEnabled = AutoStartCheck.IsChecked == true;
+    }
+
+    private void CloseBehaviorBtn_Click(object sender, Wpf.RoutedEventArgs e)
+    {
+        CancelHotkeyCapture();
+        if (ReferenceEquals(sender, CloseTrayBtn)) SelectedCloseBehavior = CloseButtonBehavior.MinimizeToTray;
+        else if (ReferenceEquals(sender, CloseExitBtn)) SelectedCloseBehavior = CloseButtonBehavior.Exit;
+        else SelectedCloseBehavior = CloseButtonBehavior.Ask;
         RefreshOverlayAndFpsUi();
     }
 
@@ -316,9 +378,12 @@ public partial class HotkeySettingsWindow : Wpf.Window
     {
         _capturing = CaptureTarget.None;
         SelectedFps = 60;
+        SelectedAudioMode = AudioCaptureMode.Both;
         ShowMouseCursor = true;
         ShowMouseClicks = false;
         KeystrokeMode = KeystrokeDisplayMode.Off;
+        SelectedKeystrokePosition = KeystrokeHudPosition.BottomRight;
+        SelectedCloseBehavior = CloseButtonBehavior.Ask;
         RecordModifiers = Win32Interop.MOD_SHIFT;
         RecordVirtualKey = 0x70; // F1
         ToggleUiModifiers = Win32Interop.MOD_CONTROL | Win32Interop.MOD_ALT;

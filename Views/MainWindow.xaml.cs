@@ -87,16 +87,9 @@ public partial class MainWindow : Wpf.Window
         _tray.SelectRegionClicked += () => Dispatcher.BeginInvoke(SelectRegion);
         _tray.ClearRegionClicked += () => Dispatcher.BeginInvoke(ClearRegion);
         _tray.CloseAllPinsClicked += () => Dispatcher.BeginInvoke(CloseAllPinWindows);
-        _tray.FpsSelected += fps => Dispatcher.BeginInvoke(() => SetFps(fps));
-        _tray.AudioModeSelected += mode => Dispatcher.BeginInvoke(() => SetAudioMode(mode));
-        _tray.ShowMouseCursorToggled += () => Dispatcher.BeginInvoke(ToggleShowMouseCursor);
-        _tray.ShowMouseClicksToggled += () => Dispatcher.BeginInvoke(ToggleShowMouseClicks);
-        _tray.KeystrokeModeSelected += mode => Dispatcher.BeginInvoke(() => SetKeystrokeMode(mode));
-        _tray.ConfigureHotkeysClicked += () => Dispatcher.BeginInvoke(OpenHotkeySettings);
-        _tray.AutoStartToggled += () => Dispatcher.BeginInvoke(ToggleAutoStart);
-        _tray.CloseBehaviorSelected += behavior => Dispatcher.BeginInvoke(() => SetCloseBehavior(behavior));
         _tray.ToggleUiClicked += () => Dispatcher.BeginInvoke(ToggleVisibility);
         _tray.OpenFolderClicked += () => Dispatcher.BeginInvoke(OpenOutputFolder);
+        _tray.ConfigureHotkeysClicked += () => Dispatcher.BeginInvoke(OpenHotkeySettings);
         _tray.AboutClicked += () => Dispatcher.BeginInvoke(OpenAboutWindow);
         _tray.ExitClicked += () => Dispatcher.BeginInvoke(RequestExit);
 
@@ -242,7 +235,8 @@ public partial class MainWindow : Wpf.Window
                     _config.ShowMouseClicks,
                     _config.KeystrokeMode,
                     _config.RecordModifiers,
-                    _config.RecordVirtualKey);
+                    _config.RecordVirtualKey,
+                    _config.KeystrokePosition);
                 RecordStartResult result = await _recorder.StartAsync(
                     _config.OutputDirectory,
                     _config.Fps,
@@ -354,14 +348,8 @@ public partial class MainWindow : Wpf.Window
             uiKey,
             _selectedRegion,
             _config.Fps,
-            _config.AudioMode,
             shotKey,
-            _pinWindows.Count,
-            AutoStartService.IsEnabled(),
-            _config.CloseBehavior,
-            _config.ShowMouseCursor,
-            _config.ShowMouseClicks,
-            _config.KeystrokeMode);
+            _pinWindows.Count);
     }
 
     private void UpdateSettingsButtonVisual()
@@ -424,69 +412,8 @@ public partial class MainWindow : Wpf.Window
         string uiKey = HotkeyFormatter.Format(_config.ToggleUiModifiers, _config.ToggleUiVirtualKey);
         string shotKey = HotkeyFormatter.Format(_config.ScreenshotModifiers, _config.ScreenshotVirtualKey);
         ScreenshotButton.ToolTip = $"屏幕截图（快捷键 {shotKey}）";
-        RecordButton.ToolTip = $"开始/停止录制（快捷键 {recKey}，托盘可修改）";
+        RecordButton.ToolTip = $"开始/停止录制（快捷键 {recKey}，⚙ 可修改）";
         HideButton.ToolTip = $"隐藏到系统托盘（快捷键 {uiKey} 恢复）";
-    }
-
-    private void SetFps(int fps)
-    {
-        if (_recorder.IsRecording || _isBusy) return;
-        if (!AppConfig.SupportedFps.Contains(fps)) return;
-
-        _config.Fps = fps;
-        _configStore.Save(_config);
-        UpdateSettingsButtonVisual();
-        SyncTrayState();
-        ShowBanner($"已切换帧率为 {fps} FPS", isError: false);
-    }
-
-    private void ToggleShowMouseCursor()
-    {
-        if (_recorder.IsRecording || _isBusy) return;
-
-        _config.ShowMouseCursor = !_config.ShowMouseCursor;
-        _configStore.Save(_config);
-        UpdateSettingsButtonVisual();
-        SyncTrayState();
-        if (IsVisible)
-        {
-            ShowBanner(_config.ShowMouseCursor ? "已开启录屏鼠标光标" : "已关闭录屏鼠标光标", isError: false);
-        }
-    }
-
-    private void ToggleShowMouseClicks()
-    {
-        if (_recorder.IsRecording || _isBusy) return;
-
-        _config.ShowMouseClicks = !_config.ShowMouseClicks;
-        _configStore.Save(_config);
-        UpdateSettingsButtonVisual();
-        SyncTrayState();
-        if (IsVisible)
-        {
-            ShowBanner(_config.ShowMouseClicks ? "✓ 已开启鼠标高亮与点击波纹" : "已关闭鼠标高亮与点击波纹", isError: false);
-        }
-    }
-
-    private void SetKeystrokeMode(KeystrokeDisplayMode mode)
-    {
-        if (_recorder.IsRecording || _isBusy) return;
-
-        _config.KeystrokeMode = mode;
-        _configStore.Save(_config);
-        UpdateSettingsButtonVisual();
-        SyncTrayState();
-
-        if (IsVisible)
-        {
-            string label = mode switch
-            {
-                KeystrokeDisplayMode.ShortcutsOnly => "仅快捷键与功能键",
-                KeystrokeDisplayMode.AllKeys => "全部按键（密码框自动遮蔽）",
-                _ => "已关闭"
-            };
-            ShowBanner($"键盘输入显示：{label}", isError: false);
-        }
     }
 
     private void SetAudioMode(AudioCaptureMode mode)
@@ -622,11 +549,16 @@ public partial class MainWindow : Wpf.Window
 
         try
         {
+            bool prevAutoStart = AutoStartService.IsEnabled();
             var dlg = new HotkeySettingsWindow(
                 _config.Fps,
+                _config.AudioMode,
                 _config.ShowMouseCursor,
                 _config.ShowMouseClicks,
                 _config.KeystrokeMode,
+                _config.KeystrokePosition,
+                prevAutoStart,
+                _config.CloseBehavior,
                 _config.RecordModifiers,
                 _config.RecordVirtualKey,
                 _config.ToggleUiModifiers,
@@ -638,9 +570,12 @@ public partial class MainWindow : Wpf.Window
             if (dlg.ShowDialog() == true)
             {
                 _config.Fps = dlg.SelectedFps;
+                _config.AudioMode = dlg.SelectedAudioMode;
                 _config.ShowMouseCursor = dlg.ShowMouseCursor;
                 _config.ShowMouseClicks = dlg.ShowMouseClicks;
                 _config.KeystrokeMode = dlg.KeystrokeMode;
+                _config.KeystrokePosition = dlg.SelectedKeystrokePosition;
+                _config.CloseBehavior = dlg.SelectedCloseBehavior;
                 _config.RecordModifiers = dlg.RecordModifiers;
                 _config.RecordVirtualKey = dlg.RecordVirtualKey;
                 _config.ToggleUiModifiers = dlg.ToggleUiModifiers;
@@ -649,13 +584,27 @@ public partial class MainWindow : Wpf.Window
                 _config.ScreenshotVirtualKey = dlg.ScreenshotVirtualKey;
                 _configStore.Save(_config);
 
+                string? autoStartErr = null;
+                if (dlg.AutoStartEnabled != prevAutoStart)
+                {
+                    AutoStartService.SetEnabled(dlg.AutoStartEnabled, out autoStartErr);
+                }
+
+                UpdateAudioButton();
                 UpdateTooltipsWithHotkeys();
                 UpdateSettingsButtonVisual();
                 SyncTrayState();
 
                 if (IsVisible)
                 {
-                    ShowBanner("✓ 设置已保存", isError: false);
+                    if (!string.IsNullOrWhiteSpace(autoStartErr))
+                    {
+                        ShowBanner($"设置已保存，但开机自启动失败：{autoStartErr}", isError: true);
+                    }
+                    else
+                    {
+                        ShowBanner("✓ 设置已保存", isError: false);
+                    }
                 }
             }
         }
@@ -1003,42 +952,6 @@ public partial class MainWindow : Wpf.Window
     private void HideButton_Click(object sender, Wpf.RoutedEventArgs e)
     {
         Hide();
-    }
-
-    private void ToggleAutoStart()
-    {
-        bool target = !AutoStartService.IsEnabled();
-        if (AutoStartService.SetEnabled(target, out string? error))
-        {
-            SyncTrayState();
-            if (IsVisible)
-            {
-                ShowBanner(target ? "✓ 已开启开机自启动（静默驻留托盘）" : "已关闭开机自启动", isError: false);
-            }
-        }
-        else
-        {
-            Show();
-            ShowBanner($"设置开机自启动失败：{error}", isError: true);
-        }
-    }
-
-    private void SetCloseBehavior(CloseButtonBehavior behavior)
-    {
-        _config.CloseBehavior = behavior;
-        _configStore.Save(_config);
-        SyncTrayState();
-
-        if (IsVisible)
-        {
-            string label = behavior switch
-            {
-                CloseButtonBehavior.MinimizeToTray => "最小化到系统托盘",
-                CloseButtonBehavior.Exit => "彻底退出程序",
-                _ => "每次询问"
-            };
-            ShowBanner($"关闭按钮行为已设为：{label}", isError: false);
-        }
     }
 
     private void ScheduleStartupUpdateCheck()

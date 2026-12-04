@@ -19,12 +19,19 @@ internal enum KeystrokeDisplayMode
     AllKeys = 2
 }
 
+internal enum KeystrokeHudPosition
+{
+    BottomRight = 0,
+    BottomLeft = 1
+}
+
 internal sealed record RecordingInputOverlayOptions(
     bool ShowMouseCursor = true,
     bool ShowMouseClicks = false,
     KeystrokeDisplayMode KeystrokeMode = KeystrokeDisplayMode.Off,
     uint StopRecordModifiers = 0,
-    uint StopRecordVirtualKey = 0)
+    uint StopRecordVirtualKey = 0,
+    KeystrokeHudPosition KeystrokePosition = KeystrokeHudPosition.BottomRight)
 {
     public static RecordingInputOverlayOptions Default { get; } = new();
     public bool NeedsMouseHook => ShowMouseClicks;
@@ -53,6 +60,7 @@ internal sealed class AppConfig
     public bool ShowMouseCursor { get; set; } = true;
     public bool ShowMouseClicks { get; set; } = false;
     public KeystrokeDisplayMode KeystrokeMode { get; set; } = KeystrokeDisplayMode.Off;
+    public KeystrokeHudPosition KeystrokePosition { get; set; } = KeystrokeHudPosition.BottomRight;
     public bool AutoCheckUpdates { get; set; } = true;
     public string? SkippedUpdateVersion { get; set; }
     public DateTime LastUpdateCheckUtc { get; set; } = DateTime.MinValue;
@@ -136,6 +144,10 @@ internal sealed class ConfigStore
             if (!Enum.IsDefined(loaded.KeystrokeMode))
             {
                 loaded.KeystrokeMode = KeystrokeDisplayMode.Off;
+            }
+            if (!Enum.IsDefined(loaded.KeystrokePosition))
+            {
+                loaded.KeystrokePosition = KeystrokeHudPosition.BottomRight;
             }
             if (loaded.RecordVirtualKey == 0)
             {
