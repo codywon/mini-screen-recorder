@@ -367,18 +367,6 @@ public partial class MainWindow : Wpf.Window
 
     private void UpdateSettingsButtonVisual()
     {
-        bool overlayActive = _config.ShowMouseClicks || _config.KeystrokeMode != KeystrokeDisplayMode.Off;
-        if (overlayActive)
-        {
-            SettingsButton.Foreground = new Media.SolidColorBrush(Media.Color.FromRgb(56, 189, 248));
-            SettingsButton.BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(14, 165, 233));
-        }
-        else
-        {
-            SettingsButton.Foreground = new Media.SolidColorBrush(Media.Color.FromRgb(148, 163, 184));
-            SettingsButton.BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(51, 65, 85));
-        }
-
         string keyLabel = _config.KeystrokeMode switch
         {
             KeystrokeDisplayMode.ShortcutsOnly => "仅快捷键",
