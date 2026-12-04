@@ -80,7 +80,7 @@ internal sealed class TrayService : IDisposable
         };
 
         _notifyIcon.DoubleClick += (_, _) => ToggleUiClicked?.Invoke();
-        UpdateState(isRecording: false, "Shift+F1", "Ctrl+Alt+H", null, 60, "F1", 0);
+        UpdateState(isRecording: false, "Ctrl+Alt+R", "Ctrl+Alt+H", null, 60, "F1", 0);
     }
 
     public void UpdateState(

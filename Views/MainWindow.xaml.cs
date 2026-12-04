@@ -40,6 +40,10 @@ public partial class MainWindow : Wpf.Window
     private UpdateWindow? _updateWindow;
     private Storyboard? _pulseStoryboard;
     private readonly string? _updatedToVersion;
+    private bool _recordHotkeyOk = true;
+    private bool _toggleUiHotkeyOk = true;
+    private bool _screenshotHotkeyOk = true;
+    private string? _startupHotkeyError;
 
     public MainWindow(string? updatedToVersion = null)
     {
@@ -98,7 +102,14 @@ public partial class MainWindow : Wpf.Window
             PositionTopRight();
             if (!string.IsNullOrWhiteSpace(_updatedToVersion))
             {
-                ShowBanner($"✓ 已成功更新至 v{_updatedToVersion}", isError: false);
+                if (!string.IsNullOrWhiteSpace(_startupHotkeyError))
+                {
+                    ShowBanner($"✓ 已更新至 v{_updatedToVersion} · {_startupHotkeyError}", isError: true, persistent: true);
+                }
+                else
+                {
+                    ShowBanner($"✓ 已成功更新至 v{_updatedToVersion}", isError: false);
+                }
             }
         };
         PositionTopRight();
@@ -176,20 +187,22 @@ public partial class MainWindow : Wpf.Window
             _config.ScreenshotModifiers | Win32Interop.MOD_NOREPEAT,
             _config.ScreenshotVirtualKey);
 
-        if (showFeedbackOnError)
+        _recordHotkeyOk = recOk;
+        _toggleUiHotkeyOk = uiOk;
+        _screenshotHotkeyOk = shotOk;
+
+        var conflictParts = new List<string>(3);
+        if (!recOk) conflictParts.Add($"录制 {HotkeyFormatter.Format(_config.RecordModifiers, _config.RecordVirtualKey)}");
+        if (!uiOk) conflictParts.Add($"显隐 {HotkeyFormatter.Format(_config.ToggleUiModifiers, _config.ToggleUiVirtualKey)}");
+        if (!shotOk) conflictParts.Add($"截图 {HotkeyFormatter.Format(_config.ScreenshotModifiers, _config.ScreenshotVirtualKey)}");
+
+        _startupHotkeyError = conflictParts.Count > 0
+            ? $"{string.Join("、", conflictParts)} 被占用，点 ⚙ 可修改"
+            : null;
+
+        if (showFeedbackOnError && _startupHotkeyError is not null)
         {
-            if (!recOk)
-            {
-                ShowBanner($"录制快捷键 {HotkeyFormatter.Format(_config.RecordModifiers, _config.RecordVirtualKey)} 被占用，托盘可改", isError: true, persistent: true);
-            }
-            else if (!uiOk)
-            {
-                ShowBanner($"显隐快捷键 {HotkeyFormatter.Format(_config.ToggleUiModifiers, _config.ToggleUiVirtualKey)} 被占用", isError: true);
-            }
-            else if (!shotOk)
-            {
-                ShowBanner($"截图快捷键 {HotkeyFormatter.Format(_config.ScreenshotModifiers, _config.ScreenshotVirtualKey)} 被占用，托盘可改", isError: true);
-            }
+            ShowBanner(_startupHotkeyError, isError: true, persistent: true);
         }
 
         SyncTrayState();
@@ -565,7 +578,10 @@ public partial class MainWindow : Wpf.Window
                 _config.ToggleUiVirtualKey,
                 _config.ScreenshotModifiers,
                 _config.ScreenshotVirtualKey,
-                TryApplyHotkeys);
+                TryApplyHotkeys,
+                _recordHotkeyOk,
+                _toggleUiHotkeyOk,
+                _screenshotHotkeyOk);
 
             if (dlg.ShowDialog() == true)
             {
@@ -616,7 +632,8 @@ public partial class MainWindow : Wpf.Window
 
     private string? TryApplyHotkeys(uint recMods, uint recVk, uint uiMods, uint uiVk, uint shotMods, uint shotVk)
     {
-        if (recMods == _config.RecordModifiers &&
+        if (_recordHotkeyOk && _toggleUiHotkeyOk && _screenshotHotkeyOk &&
+            recMods == _config.RecordModifiers &&
             recVk == _config.RecordVirtualKey &&
             uiMods == _config.ToggleUiModifiers &&
             uiVk == _config.ToggleUiVirtualKey &&
@@ -667,6 +684,10 @@ public partial class MainWindow : Wpf.Window
             return $"截图快捷键 {HotkeyFormatter.Format(shotMods, shotVk)} 已被其他程序占用";
         }
 
+        _recordHotkeyOk = true;
+        _toggleUiHotkeyOk = true;
+        _screenshotHotkeyOk = true;
+        _startupHotkeyError = null;
         return null;
     }
 

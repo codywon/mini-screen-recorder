@@ -167,10 +167,10 @@ public partial class App : Wpf.Application
             !defaultCfg.ShowMouseCursor || defaultCfg.ShowMouseClicks ||
             defaultCfg.KeystrokeMode != KeystrokeDisplayMode.Off ||
             defaultCfg.KeystrokePosition != KeystrokeHudPosition.BottomRight ||
-            defaultShotKey != "F1" || defaultRecKey != "Shift+F1" ||
+            defaultShotKey != "F1" || defaultRecKey != "Ctrl+Alt+R" ||
             string.IsNullOrWhiteSpace(defaultCfg.ScreenshotDirectory))
         {
-            Fail("默认配置校验", $"expected 60fps+Both+F1+Shift+F1, got {defaultCfg.Fps}fps+{defaultCfg.AudioMode}+{defaultShotKey}+{defaultRecKey}");
+            Fail("默认配置校验", $"expected 60fps+Both+F1+Ctrl+Alt+R, got {defaultCfg.Fps}fps+{defaultCfg.AudioMode}+{defaultShotKey}+{defaultRecKey}");
         }
         else
         {

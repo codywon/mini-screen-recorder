@@ -43,8 +43,8 @@ internal sealed class AppConfig
 {
     public static readonly int[] SupportedFps = [15, 24, 30, 60];
 
-    public uint RecordModifiers { get; set; } = Win32Interop.MOD_SHIFT;
-    public uint RecordVirtualKey { get; set; } = 0x70; // F1
+    public uint RecordModifiers { get; set; } = Win32Interop.MOD_CONTROL | Win32Interop.MOD_ALT;
+    public uint RecordVirtualKey { get; set; } = 0x52; // R
 
     public uint ToggleUiModifiers { get; set; } = Win32Interop.MOD_CONTROL | Win32Interop.MOD_ALT;
     public uint ToggleUiVirtualKey { get; set; } = 0x48; // H
@@ -151,8 +151,8 @@ internal sealed class ConfigStore
             }
             if (loaded.RecordVirtualKey == 0)
             {
-                loaded.RecordModifiers = Win32Interop.MOD_SHIFT;
-                loaded.RecordVirtualKey = 0x70;
+                loaded.RecordModifiers = Win32Interop.MOD_CONTROL | Win32Interop.MOD_ALT;
+                loaded.RecordVirtualKey = 0x52;
             }
             if (loaded.ToggleUiVirtualKey == 0)
             {

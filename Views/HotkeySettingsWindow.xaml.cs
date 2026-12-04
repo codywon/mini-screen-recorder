@@ -20,6 +20,9 @@ public partial class HotkeySettingsWindow : Wpf.Window
     private readonly Func<uint, uint, uint, uint, uint, uint, string?> _applyCallback;
 
     private CaptureTarget _capturing = CaptureTarget.None;
+    private bool _recordConflict;
+    private bool _toggleUiConflict;
+    private bool _screenshotConflict;
 
     internal int SelectedFps { get; private set; }
     internal AudioCaptureMode SelectedAudioMode { get; private set; }
@@ -51,7 +54,10 @@ public partial class HotkeySettingsWindow : Wpf.Window
         uint toggleUiVirtualKey,
         uint screenshotModifiers,
         uint screenshotVirtualKey,
-        Func<uint, uint, uint, uint, uint, uint, string?> applyCallback)
+        Func<uint, uint, uint, uint, uint, uint, string?> applyCallback,
+        bool recordHotkeyOk = true,
+        bool toggleUiHotkeyOk = true,
+        bool screenshotHotkeyOk = true)
     {
         InitializeComponent();
 
@@ -70,9 +76,16 @@ public partial class HotkeySettingsWindow : Wpf.Window
         ScreenshotModifiers = screenshotModifiers;
         ScreenshotVirtualKey = screenshotVirtualKey;
         _applyCallback = applyCallback;
+        _recordConflict = !recordHotkeyOk;
+        _toggleUiConflict = !toggleUiHotkeyOk;
+        _screenshotConflict = !screenshotHotkeyOk;
 
         RefreshOverlayAndFpsUi();
         RefreshButtons();
+        if (_recordConflict || _toggleUiConflict || _screenshotConflict)
+        {
+            SetHint("标红快捷键当前被其他程序占用，请点击重新设置", isError: true);
+        }
     }
 
     private void RefreshOverlayAndFpsUi()
@@ -184,43 +197,30 @@ public partial class HotkeySettingsWindow : Wpf.Window
 
     private void RefreshButtons()
     {
-        if (_capturing == CaptureTarget.Record)
-        {
-            RecordHotkeyBtn.Content = "请按新快捷键...";
-            RecordHotkeyBtn.Foreground = new Media.SolidColorBrush(Media.Color.FromRgb(250, 204, 21));
-            RecordHotkeyBtn.BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(234, 179, 8));
-        }
-        else
-        {
-            RecordHotkeyBtn.Content = HotkeyFormatter.Format(RecordModifiers, RecordVirtualKey);
-            RecordHotkeyBtn.Foreground = new Media.SolidColorBrush(Media.Color.FromRgb(226, 232, 240));
-            RecordHotkeyBtn.BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(51, 65, 85));
-        }
+        ApplyHotkeyBtnState(RecordHotkeyBtn, _capturing == CaptureTarget.Record, _recordConflict, HotkeyFormatter.Format(RecordModifiers, RecordVirtualKey));
+        ApplyHotkeyBtnState(ToggleUiHotkeyBtn, _capturing == CaptureTarget.ToggleUi, _toggleUiConflict, HotkeyFormatter.Format(ToggleUiModifiers, ToggleUiVirtualKey));
+        ApplyHotkeyBtnState(ScreenshotHotkeyBtn, _capturing == CaptureTarget.Screenshot, _screenshotConflict, HotkeyFormatter.Format(ScreenshotModifiers, ScreenshotVirtualKey));
+    }
 
-        if (_capturing == CaptureTarget.ToggleUi)
+    private static void ApplyHotkeyBtnState(System.Windows.Controls.Button btn, bool capturing, bool conflict, string hotkeyText)
+    {
+        if (capturing)
         {
-            ToggleUiHotkeyBtn.Content = "请按新快捷键...";
-            ToggleUiHotkeyBtn.Foreground = new Media.SolidColorBrush(Media.Color.FromRgb(250, 204, 21));
-            ToggleUiHotkeyBtn.BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(234, 179, 8));
+            btn.Content = "请按新快捷键...";
+            btn.Foreground = new Media.SolidColorBrush(Media.Color.FromRgb(250, 204, 21));
+            btn.BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(234, 179, 8));
+        }
+        else if (conflict)
+        {
+            btn.Content = $"{hotkeyText} (被占用)";
+            btn.Foreground = new Media.SolidColorBrush(Media.Color.FromRgb(252, 165, 165));
+            btn.BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(239, 68, 68));
         }
         else
         {
-            ToggleUiHotkeyBtn.Content = HotkeyFormatter.Format(ToggleUiModifiers, ToggleUiVirtualKey);
-            ToggleUiHotkeyBtn.Foreground = new Media.SolidColorBrush(Media.Color.FromRgb(226, 232, 240));
-            ToggleUiHotkeyBtn.BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(51, 65, 85));
-        }
-
-        if (_capturing == CaptureTarget.Screenshot)
-        {
-            ScreenshotHotkeyBtn.Content = "请按新快捷键...";
-            ScreenshotHotkeyBtn.Foreground = new Media.SolidColorBrush(Media.Color.FromRgb(250, 204, 21));
-            ScreenshotHotkeyBtn.BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(234, 179, 8));
-        }
-        else
-        {
-            ScreenshotHotkeyBtn.Content = HotkeyFormatter.Format(ScreenshotModifiers, ScreenshotVirtualKey);
-            ScreenshotHotkeyBtn.Foreground = new Media.SolidColorBrush(Media.Color.FromRgb(226, 232, 240));
-            ScreenshotHotkeyBtn.BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(51, 65, 85));
+            btn.Content = hotkeyText;
+            btn.Foreground = new Media.SolidColorBrush(Media.Color.FromRgb(226, 232, 240));
+            btn.BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(51, 65, 85));
         }
     }
 
@@ -345,6 +345,7 @@ public partial class HotkeySettingsWindow : Wpf.Window
             }
             RecordModifiers = modifiers;
             RecordVirtualKey = vk;
+            _recordConflict = false;
         }
         else if (_capturing == CaptureTarget.ToggleUi)
         {
@@ -356,6 +357,7 @@ public partial class HotkeySettingsWindow : Wpf.Window
             }
             ToggleUiModifiers = modifiers;
             ToggleUiVirtualKey = vk;
+            _toggleUiConflict = false;
         }
         else if (_capturing == CaptureTarget.Screenshot)
         {
@@ -367,6 +369,7 @@ public partial class HotkeySettingsWindow : Wpf.Window
             }
             ScreenshotModifiers = modifiers;
             ScreenshotVirtualKey = vk;
+            _screenshotConflict = false;
         }
 
         _capturing = CaptureTarget.None;
@@ -384,12 +387,15 @@ public partial class HotkeySettingsWindow : Wpf.Window
         KeystrokeMode = KeystrokeDisplayMode.Off;
         SelectedKeystrokePosition = KeystrokeHudPosition.BottomRight;
         SelectedCloseBehavior = CloseButtonBehavior.Ask;
-        RecordModifiers = Win32Interop.MOD_SHIFT;
-        RecordVirtualKey = 0x70; // F1
+        RecordModifiers = Win32Interop.MOD_CONTROL | Win32Interop.MOD_ALT;
+        RecordVirtualKey = 0x52; // R
         ToggleUiModifiers = Win32Interop.MOD_CONTROL | Win32Interop.MOD_ALT;
         ToggleUiVirtualKey = 0x48; // H
         ScreenshotModifiers = 0;
         ScreenshotVirtualKey = 0x70; // F1
+        _recordConflict = false;
+        _toggleUiConflict = false;
+        _screenshotConflict = false;
         RefreshOverlayAndFpsUi();
         RefreshButtons();
         SetHint("已还原默认设置，点击「保存」生效", isError: false);
