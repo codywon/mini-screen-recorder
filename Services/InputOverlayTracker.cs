@@ -32,7 +32,7 @@ internal sealed record KeystrokeHudItem(
     float Opacity);
 
 internal sealed record InputOverlaySnapshot(
-    bool ShowMouseHighlight,
+    bool ShowMouseClicks,
     ActiveMouseHold? HeldButton,
     IReadOnlyList<MouseRipple> Ripples,
     IReadOnlyList<KeystrokeHudItem> Keystrokes,

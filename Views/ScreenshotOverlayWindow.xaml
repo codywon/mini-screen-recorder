@@ -640,9 +640,10 @@
                     <Button Style="{StaticResource ShotToolbarIconBtnStyle}"
                             ToolTip="以此选区立即开始隐身录屏"
                             Click="RecordNowButton_Click">
-                        <Grid Width="16" Height="16">
-                            <Ellipse Stroke="#F05252" StrokeThickness="1.45" />
-                            <Ellipse Width="7" Height="7" Fill="#F05252" />
+                        <Grid Width="16" Height="16" UseLayoutRounding="False">
+                            <Ellipse Width="16" Height="16" Stroke="#F05252" StrokeThickness="1.5" />
+                            <Ellipse Width="6" Height="6" Fill="#F05252"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Grid>
                     </Button>
 

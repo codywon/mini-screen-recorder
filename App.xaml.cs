@@ -681,7 +681,7 @@ public partial class App : Wpf.Application
             shortcutState.OnMouseButtonDown(MouseClickButton.Right, 180, 110, 200);
             shortcutState.OnMouseButtonUp(MouseClickButton.Right, 180, 110, 480); // >=220ms generates release ripple
             InputOverlaySnapshot clickSnap = shortcutState.CaptureSnapshot(500);
-            bool mouseStateOk = clickSnap.ShowMouseHighlight &&
+            bool mouseStateOk = clickSnap.ShowMouseClicks &&
                                 clickSnap.HeldButton is null &&
                                 clickSnap.Ripples.Count == 2 &&
                                 clickSnap.Ripples[0].Button == MouseClickButton.Right &&
@@ -725,6 +725,7 @@ public partial class App : Wpf.Application
 
             int drawnOverlayPixels = 0;
             int leftCornerPixels = 0;
+            int textBubblePixels = 0;
             int narrowOverlayPixels = 0;
             using (var overlayBmp = new Drawing.Bitmap(640, 360, DrawingImaging.PixelFormat.Format32bppArgb))
             using (var overlayG = Drawing.Graphics.FromImage(overlayBmp))
@@ -732,7 +733,7 @@ public partial class App : Wpf.Application
             {
                 overlayG.Clear(Drawing.Color.Black);
                 var renderSnap = new InputOverlaySnapshot(
-                    ShowMouseHighlight: true,
+                    ShowMouseClicks: true,
                     HeldButton: new ActiveMouseHold(MouseClickButton.Left, 150),
                     Ripples:
                     [
@@ -764,6 +765,18 @@ public partial class App : Wpf.Application
                     {
                         Drawing.Color c = overlayBmp.GetPixel(px, py);
                         if (c.R > 8 || c.G > 8 || c.B > 8) leftCornerPixels++;
+                    }
+                }
+
+                // Typing bubble (IsTextRun) rendering without left dot
+                overlayG.Clear(Drawing.Color.Black);
+                overlayRenderer.DrawKeystrokeHudOnGraphics(overlayG, 640, 360, allKeySnap);
+                for (int py = 250; py < 360; py += 2)
+                {
+                    for (int px = 450; px < 640; px += 2)
+                    {
+                        Drawing.Color c = overlayBmp.GetPixel(px, py);
+                        if (c.R > 8 || c.G > 8 || c.B > 8) textBubblePixels++;
                     }
                 }
 
@@ -799,7 +812,7 @@ public partial class App : Wpf.Application
                 KeystrokeMode: KeystrokeDisplayMode.ShortcutsOnly)))
             {
                 InputOverlaySnapshot liveTrackerSnap = tracker.CaptureSnapshot();
-                trackerLifecycleOk = liveTrackerSnap.ShowMouseHighlight;
+                trackerLifecycleOk = liveTrackerSnap.ShowMouseClicks;
             }
             lifeSw.Stop();
             trackerLifecycleOk = trackerLifecycleOk && lifeSw.ElapsedMilliseconds < 1500;
@@ -810,13 +823,13 @@ public partial class App : Wpf.Application
                               !Win32Interop.IsPasswordEditWindow("Edit", 0x0000L);
 
             if (mouseStateOk && mouseExpiredOk && shortcutStateOk && allKeysOk &&
-                drawnOverlayPixels > 120 && leftCornerPixels > 60 && narrowOverlayPixels > 40 && reconcileOk && trackerLifecycleOk && pwdClassOk)
+                drawnOverlayPixels > 120 && leftCornerPixels > 60 && textBubblePixels > 40 && narrowOverlayPixels > 40 && reconcileOk && trackerLifecycleOk && pwdClassOk)
             {
                 Pass("录屏键鼠可视化状态机与矢量渲染", $"ripples=OK, shortcuts=OK, allKeys=OK, tracker=OK, pixels={drawnOverlayPixels}");
             }
             else
             {
-                Fail("录屏键鼠可视化状态机与矢量渲染", $"mouse={mouseStateOk}/{mouseExpiredOk}, shortcuts={shortcutStateOk}, allKeys={allKeysOk}, left={leftCornerPixels}, narrow={narrowOverlayPixels}, reconcile={reconcileOk}, tracker={trackerLifecycleOk}, pwdClass={pwdClassOk}");
+                Fail("录屏键鼠可视化状态机与矢量渲染", $"mouse={mouseStateOk}/{mouseExpiredOk}, shortcuts={shortcutStateOk}, allKeys={allKeysOk}, left={leftCornerPixels}, text={textBubblePixels}, narrow={narrowOverlayPixels}, reconcile={reconcileOk}, tracker={trackerLifecycleOk}, pwdClass={pwdClassOk}");
             }
         }
         finally

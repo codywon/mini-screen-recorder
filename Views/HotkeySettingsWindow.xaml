@@ -245,9 +245,9 @@
             <StackPanel Margin="0,0,0,9">
                 <CheckBox x:Name="ShowMouseClicksCheck"
                           Style="{StaticResource DarkCheckBoxStyle}"
-                          Content="显示鼠标高亮与左右键点击"
+                          Content="显示鼠标左右键点击波纹"
                           Click="OverlayOptionCheck_Click" />
-                <TextBlock Text="柔光追光晕 + 左键蓝 / 右键橙双层水波纹（含长按呼吸环）"
+                <TextBlock Text="左键蓝 / 右键橙双层扩散水波纹（含长按拖拽呼吸环）"
                            Foreground="#64748B"
                            FontSize="11"
                            Margin="24,2,0,0" />

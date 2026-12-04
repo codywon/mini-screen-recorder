@@ -1,22 +1,22 @@
 using Drawing = System.Drawing;
 using Drawing2D = System.Drawing.Drawing2D;
-using DrawingImaging = System.Drawing.Imaging;
 using DrawingText = System.Drawing.Text;
 
 namespace MiniRec.Services;
 
 internal sealed class InputOverlayRenderer : IDisposable
 {
-    private const float LogicalCapsuleHeight = 46f;
-    private const float LogicalCapHeight = 31f;
+    private const float LogicalCapsuleHeight = 48f;
+    private const float LogicalCapHeight = 30f;
     private const float LogicalCapExtrusion = 2.5f;
-    private const float LogicalCapsulePadX = 14f;
-    private const float LogicalCapPadX = 10f;
+    private const float LogicalCapsulePadX = 15f;
+    private const float LogicalTextPadX = 18f;
+    private const float LogicalCapPadX = 11f;
     private const float LogicalPlusWidth = 15f;
     private const float LogicalStackGap = 10f;
 
     private readonly Drawing.Font _keyFont = new("Segoe UI", 16.5f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
-    private readonly Drawing.Font _plusFont = new("Segoe UI", 14f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
+    private readonly Drawing.Font _plusFont = new("Segoe UI", 13.5f, Drawing.FontStyle.Regular, Drawing.GraphicsUnit.Pixel);
     private readonly Drawing.Font _repeatFont = new("Segoe UI", 13f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
     private readonly Drawing.Font _orbFont = new("Segoe UI", 11.5f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
     private readonly Drawing.StringFormat _centerFormat = new(Drawing.StringFormat.GenericTypographic)
@@ -25,38 +25,7 @@ internal sealed class InputOverlayRenderer : IDisposable
         LineAlignment = Drawing.StringAlignment.Center,
         FormatFlags = Drawing.StringFormatFlags.NoWrap
     };
-    private readonly Drawing.Bitmap _haloSprite = CreateHaloSprite();
     private bool _disposed;
-
-    private static Drawing.Bitmap CreateHaloSprite()
-    {
-        const int size = 96;
-        var bmp = new Drawing.Bitmap(size, size, DrawingImaging.PixelFormat.Format32bppArgb);
-        using var g = Drawing.Graphics.FromImage(bmp);
-        g.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias;
-        g.Clear(Drawing.Color.Transparent);
-
-        using var path = new Drawing2D.GraphicsPath();
-        path.AddEllipse(0, 0, size, size);
-        using var pgb = new Drawing2D.PathGradientBrush(path)
-        {
-            CenterPoint = new Drawing.PointF(size / 2f, size / 2f),
-            CenterColor = Drawing.Color.FromArgb(94, 250, 204, 21),
-            SurroundColors = [Drawing.Color.FromArgb(0, 253, 224, 71)],
-            InterpolationColors = new Drawing2D.ColorBlend
-            {
-                Positions = [0f, 0.48f, 1f],
-                Colors =
-                [
-                    Drawing.Color.FromArgb(94, 250, 204, 21),
-                    Drawing.Color.FromArgb(40, 253, 224, 71),
-                    Drawing.Color.FromArgb(0, 253, 224, 71)
-                ]
-            }
-        };
-        g.FillEllipse(pgb, 0, 0, size, size);
-        return bmp;
-    }
 
     public void DrawMouseEffects(
         IntPtr memDc,
@@ -70,7 +39,7 @@ internal sealed class InputOverlayRenderer : IDisposable
         bool cursorVisible)
     {
         if (_disposed) return;
-        if (!snapshot.ShowMouseHighlight && snapshot.HeldButton is null && snapshot.Ripples.Count == 0)
+        if (snapshot.HeldButton is null && snapshot.Ripples.Count == 0)
         {
             return;
         }
@@ -92,7 +61,6 @@ internal sealed class InputOverlayRenderer : IDisposable
     {
         g.SmoothingMode = Drawing2D.SmoothingMode.AntiAlias;
         g.TextRenderingHint = DrawingText.TextRenderingHint.AntiAliasGridFit;
-        g.InterpolationMode = Drawing2D.InterpolationMode.HighQualityBilinear;
 
         float scale = Math.Clamp(captureH / 1080f, 0.78f, 1.85f);
         float localCursorX = cursorScreenX - captureX;
@@ -102,31 +70,24 @@ internal sealed class InputOverlayRenderer : IDisposable
                               localCursorX >= -boundPad && localCursorX <= captureW + boundPad &&
                               localCursorY >= -boundPad && localCursorY <= captureH + boundPad;
 
-        // 1. 径向柔光聚光灯（无硬边，自然羽化）
-        if (snapshot.ShowMouseHighlight && cursorInBounds)
-        {
-            float haloR = 26f * scale;
-            g.DrawImage(_haloSprite, localCursorX - haloR, localCursorY - haloR, haloR * 2f, haloR * 2f);
-        }
-
-        // 2. 长按拖拽呼吸光环
+        // 1. 长按拖拽呼吸光环（无空闲黄圈，仅按住不放时出现）
         if (snapshot.HeldButton is { } held && cursorInBounds)
         {
             Drawing.Color c = GetButtonColor(held.Button);
             double pulse = Math.Sin((snapshot.NowMs - held.StartMs) / 140.0) * 1.8 * scale;
             float holdR = (float)(14.5 * scale + pulse);
 
-            using var innerFill = new Drawing.SolidBrush(Drawing.Color.FromArgb(26, c.R, c.G, c.B));
+            using var innerFill = new Drawing.SolidBrush(Drawing.Color.FromArgb(24, c.R, c.G, c.B));
             g.FillEllipse(innerFill, localCursorX - holdR, localCursorY - holdR, holdR * 2f, holdR * 2f);
 
-            using var outerGlow = new Drawing.Pen(Drawing.Color.FromArgb(55, c.R, c.G, c.B), 5.5f * scale);
+            using var outerGlow = new Drawing.Pen(Drawing.Color.FromArgb(52, c.R, c.G, c.B), 5.2f * scale);
             g.DrawEllipse(outerGlow, localCursorX - holdR, localCursorY - holdR, holdR * 2f, holdR * 2f);
 
             using var coreRing = new Drawing.Pen(Drawing.Color.FromArgb(220, c.R, c.G, c.B), 2.2f * scale);
             g.DrawEllipse(coreRing, localCursorX - holdR, localCursorY - holdR, holdR * 2f, holdR * 2f);
         }
 
-        // 3. 三层错相点击冲击波 + 右键浮起微气泡 R
+        // 2. 三层错相点击水波纹 + 右键浮起微气泡 R（左键天蓝 / 右键珊瑚橙 / 中键翡翠绿）
         foreach (MouseRipple r in snapshot.Ripples)
         {
             float lx = r.ScreenX - captureX;
@@ -144,13 +105,13 @@ internal sealed class InputOverlayRenderer : IDisposable
             float inv = (float)(1.0 - t);
             Drawing.Color c = GetButtonColor(r.Button);
 
-            // 3.1 按下瞬间高光闪点（0..145ms）
-            if (!r.IsRelease && elapsed < 145)
+            // 2.1 按下瞬间高光闪点（0..140ms）
+            if (!r.IsRelease && elapsed < 140)
             {
-                double ft = elapsed / 145.0;
+                double ft = elapsed / 140.0;
                 double fEase = 1.0 - Math.Pow(1.0 - ft, 3.0);
                 float fRadius = (float)((5.0 + 12.0 * fEase) * scale);
-                int fAlpha = (int)Math.Round(150 * (1.0 - ft));
+                int fAlpha = (int)Math.Round(148 * (1.0 - ft));
                 if (fAlpha > 3 && fRadius > 2f)
                 {
                     using var flashPath = new Drawing2D.GraphicsPath();
@@ -165,7 +126,7 @@ internal sealed class InputOverlayRenderer : IDisposable
                 }
             }
 
-            // 3.2 主波纹（外发光柔边 + 亮芯）
+            // 2.2 主水波纹（外发光柔边 + 亮芯）
             float r1 = (float)((7.0 + 30.0 * ease) * scale);
             int glowAlpha = (int)Math.Round(68 * inv);
             int coreAlpha = (int)Math.Round(235 * inv);
@@ -180,7 +141,7 @@ internal sealed class InputOverlayRenderer : IDisposable
                 g.DrawEllipse(corePen, lx - r1, ly - r1, r1 * 2f, r1 * 2f);
             }
 
-            // 3.3 错相第二道水波纹（延迟 65ms 追出）
+            // 2.3 错相第二道水波纹（延迟 65ms 追出）
             if (!r.IsRelease && elapsed > 65 && r.DurationMs > 65)
             {
                 double t2 = Math.Clamp((elapsed - 65.0) / (r.DurationMs - 65.0), 0.0, 1.0);
@@ -195,7 +156,7 @@ internal sealed class InputOverlayRenderer : IDisposable
                 }
             }
 
-            // 3.4 右键专属浮起圆形微气泡 "R"
+            // 2.4 右键专属浮起圆形微气泡 "R"
             if (r.Button == MouseClickButton.Right && !r.IsRelease)
             {
                 DrawRightClickOrb(g, lx, ly, (float)ease, inv, scale, captureW, captureH);
@@ -293,7 +254,7 @@ internal sealed class InputOverlayRenderer : IDisposable
             long ageIn = Math.Max(0, snapshot.NowMs - item.CreatedMs);
             long sinceUpdate = Math.Max(0, snapshot.NowMs - item.LastUpdatedMs);
 
-            // 弹簧弹入 + 连按脉冲 + 轻飘淡出
+            // 弹簧弹入 + 连按/打字微脉冲 + 轻飘淡出
             float springScale = 1f;
             float slideOffsetLogical = 0f;
             if (ageIn < 180)
@@ -309,6 +270,11 @@ internal sealed class InputOverlayRenderer : IDisposable
             {
                 double rp = sinceUpdate / 130.0;
                 springScale += (float)(0.065 * Math.Sin(rp * Math.PI));
+            }
+            else if (item.IsTextRun && ageIn >= 140 && sinceUpdate < 90)
+            {
+                double tp = sinceUpdate / 90.0;
+                springScale += (float)(0.032 * Math.Sin(tp * Math.PI));
             }
             if (sinceUpdate > InputOverlayState.KeyHoldMs)
             {
@@ -369,24 +335,27 @@ internal sealed class InputOverlayRenderer : IDisposable
         if (item.IsTextRun)
         {
             Drawing.SizeF sz = g.MeasureString(item.KeyCaps[0], _keyFont, 640, _centerFormat);
-            float dotReserve = 16f;
-            capWidths[0] = Math.Max(34f, sz.Width + 14f);
-            contentW = dotReserve + capWidths[0];
+            capWidths[0] = Math.Max(22f, sz.Width + 6f);
+            contentW = capWidths[0];
+            return new CapsuleLayout(
+                item,
+                Math.Max(LogicalCapsuleHeight, contentW + LogicalTextPadX * 2f),
+                capWidths,
+                isModifier,
+                0f);
         }
-        else
+
+        for (int i = 0; i < item.KeyCaps.Length; i++)
         {
-            for (int i = 0; i < item.KeyCaps.Length; i++)
+            string cap = item.KeyCaps[i];
+            isModifier[i] = cap is "Ctrl" or "Alt" or "Shift" or "Win";
+            Drawing.SizeF sz = g.MeasureString(cap, _keyFont, 260, _centerFormat);
+            float w = Math.Max(LogicalCapHeight + 2f, sz.Width + LogicalCapPadX * 2f);
+            capWidths[i] = w;
+            contentW += w;
+            if (i < item.KeyCaps.Length - 1)
             {
-                string cap = item.KeyCaps[i];
-                isModifier[i] = cap is "Ctrl" or "Alt" or "Shift" or "Win";
-                Drawing.SizeF sz = g.MeasureString(cap, _keyFont, 260, _centerFormat);
-                float w = Math.Max(LogicalCapHeight + 2f, sz.Width + LogicalCapPadX * 2f);
-                capWidths[i] = w;
-                contentW += w;
-                if (i < item.KeyCaps.Length - 1)
-                {
-                    contentW += LogicalPlusWidth;
-                }
+                contentW += LogicalPlusWidth;
             }
         }
 
@@ -413,7 +382,7 @@ internal sealed class InputOverlayRenderer : IDisposable
         float y,
         float alpha)
     {
-        float w = Math.Max(2f, layout.Width);
+        float w = Math.Max(4f, layout.Width);
         const float h = LogicalCapsuleHeight;
         const float radius = h / 2f;
 
@@ -435,7 +404,7 @@ internal sealed class InputOverlayRenderer : IDisposable
             g.FillPath(shBrush, shPath);
         }
 
-        // 2. 磨砂深空渐变全圆角气泡壳 + 顶部微高光玻璃边
+        // 2. 磨砂深空渐变全圆角气泡壳 + 双层玻璃边（外暗线防白底融边 + 内顶高光渐变）
         var bubbleRect = new Drawing.RectangleF(x, y, w, h);
         using Drawing2D.GraphicsPath outerPath = CreateRoundedRectPath(x, y, w, h, radius);
         using var bgBrush = new Drawing2D.LinearGradientBrush(
@@ -445,29 +414,34 @@ internal sealed class InputOverlayRenderer : IDisposable
             Drawing2D.LinearGradientMode.Vertical);
         g.FillPath(bgBrush, outerPath);
 
-        using var glassBorderPen = new Drawing.Pen(Drawing.Color.FromArgb((int)Math.Round(66 * alpha), 255, 255, 255), 1.1f);
-        g.DrawPath(glassBorderPen, outerPath);
+        using var outerRimPen = new Drawing.Pen(Drawing.Color.FromArgb((int)Math.Round(150 * alpha), 2, 6, 23), 1.1f);
+        g.DrawPath(outerRimPen, outerPath);
 
-        float cx = x + LogicalCapsulePadX;
-        float capY = y + (h - LogicalCapHeight) / 2f - 1f;
+        var innerRect = new Drawing.RectangleF(x + 1f, y + 1f, w - 2f, h - 2f);
+        using Drawing2D.GraphicsPath innerPath = CreateRoundedRectPath(innerRect.X, innerRect.Y, innerRect.Width, innerRect.Height, Math.Max(2f, radius - 1f));
+        using var innerRimBrush = new Drawing2D.LinearGradientBrush(
+            innerRect,
+            Drawing.Color.FromArgb((int)Math.Round(92 * alpha), 255, 255, 255),
+            Drawing.Color.FromArgb((int)Math.Round(18 * alpha), 255, 255, 255),
+            Drawing2D.LinearGradientMode.Vertical);
+        using var innerRimPen = new Drawing.Pen(innerRimBrush, 1.0f);
+        g.DrawPath(innerRimPen, innerPath);
 
-        // 3. 连续打字气泡模式
+        // 3. 连续打字纯净气泡模式（无左侧圆点，文字居中 + 1px 微阴影提锐）
         if (layout.Item.IsTextRun)
         {
-            float dotY = y + h / 2f - 3.5f;
-            using var dotGlow = new Drawing.SolidBrush(Drawing.Color.FromArgb((int)Math.Round(70 * alpha), 56, 189, 248));
-            g.FillEllipse(dotGlow, cx - 2f, dotY - 2f, 11f, 11f);
-            using var dotBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb((int)Math.Round(240 * alpha), 56, 189, 248));
-            g.FillEllipse(dotBrush, cx, dotY, 7f, 7f);
+            using var textShadowBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb((int)Math.Round(140 * alpha), 2, 6, 23));
+            g.DrawString(layout.Item.KeyCaps[0], _keyFont, textShadowBrush, new Drawing.RectangleF(x, y + 1f, w, h), _centerFormat);
 
-            cx += 16f;
-            using var textBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb((int)Math.Round(248 * alpha), 248, 250, 252));
-            var textRect = new Drawing.RectangleF(cx, y, layout.CapWidths[0], h);
-            g.DrawString(layout.Item.KeyCaps[0], _keyFont, textBrush, textRect, _centerFormat);
+            using var textBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb((int)Math.Round(250 * alpha), 248, 250, 252));
+            g.DrawString(layout.Item.KeyCaps[0], _keyFont, textBrush, bubbleRect, _centerFormat);
             return;
         }
 
         // 4. 3D 立体键帽（修饰键电光蓝渐变，主键深空石板渐变）
+        float cx = x + LogicalCapsulePadX;
+        float capY = y + (h - LogicalCapHeight) / 2f - 1f;
+
         using var plusBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb((int)Math.Round(195 * alpha), 148, 163, 184));
         using var keyTextBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb((int)Math.Round(250 * alpha), 248, 250, 252));
 
@@ -477,7 +451,7 @@ internal sealed class InputOverlayRenderer : IDisposable
             bool isMod = layout.IsModifierCap[i];
 
             // 3D 键帽底部立体厚度基座
-            using Drawing2D.GraphicsPath basePath = CreateRoundedRectPath(cx, capY + LogicalCapExtrusion, cw, LogicalCapHeight, 8f);
+            using Drawing2D.GraphicsPath basePath = CreateRoundedRectPath(cx, capY + LogicalCapExtrusion, cw, LogicalCapHeight, 9f);
             using var baseBrush = new Drawing.SolidBrush(isMod
                 ? Drawing.Color.FromArgb((int)Math.Round(242 * alpha), 29, 78, 216)
                 : Drawing.Color.FromArgb((int)Math.Round(245 * alpha), 10, 15, 28));
@@ -485,7 +459,7 @@ internal sealed class InputOverlayRenderer : IDisposable
 
             // 3D 键帽顶面渐变
             var capRect = new Drawing.RectangleF(cx, capY, cw, LogicalCapHeight);
-            using Drawing2D.GraphicsPath capPath = CreateRoundedRectPath(cx, capY, cw, LogicalCapHeight, 8f);
+            using Drawing2D.GraphicsPath capPath = CreateRoundedRectPath(cx, capY, cw, LogicalCapHeight, 9f);
             using var capBrush = new Drawing2D.LinearGradientBrush(
                 capRect,
                 isMod
@@ -532,7 +506,7 @@ internal sealed class InputOverlayRenderer : IDisposable
 
     private static Drawing.Color GetButtonColor(MouseClickButton button) => button switch
     {
-        MouseClickButton.Right => Drawing.Color.FromArgb(251, 146, 60),
+        MouseClickButton.Right => Drawing.Color.FromArgb(249, 115, 22),
         MouseClickButton.Middle => Drawing.Color.FromArgb(52, 211, 153),
         _ => Drawing.Color.FromArgb(56, 189, 248)
     };
@@ -564,6 +538,5 @@ internal sealed class InputOverlayRenderer : IDisposable
         _repeatFont.Dispose();
         _orbFont.Dispose();
         _centerFormat.Dispose();
-        _haloSprite.Dispose();
     }
 }
