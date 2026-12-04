@@ -95,24 +95,42 @@ internal sealed class InputOverlayRenderer : IDisposable
                               localCursorX >= -boundPad && localCursorX <= captureW + boundPad &&
                               localCursorY >= -boundPad && localCursorY <= captureH + boundPad;
 
-        // 1. 长按拖拽呼吸光环（无空闲黄圈，仅按住不放时出现）
+        // 1. 长按拖拽呼吸光环（柔和径向羽化光晕 + 细环，无空闲黄圈）
         if (snapshot.HeldButton is { } held && cursorInBounds)
         {
             RipplePalette palette = GetButtonPalette(held.Button);
-            double pulse = Math.Sin((snapshot.NowMs - held.StartMs) / 140.0) * 1.8 * scale;
-            float holdR = (float)(14.5 * scale + pulse);
+            double pulse = Math.Sin((snapshot.NowMs - held.StartMs) / 140.0) * 1.5 * scale;
+            float holdR = (float)(13.5 * scale + pulse);
+            float holdGlowR = holdR + 5f * scale;
+            if (holdGlowR > 2.5f)
+            {
+                using var holdPath = new Drawing2D.GraphicsPath();
+                holdPath.AddEllipse(localCursorX - holdGlowR, localCursorY - holdGlowR, holdGlowR * 2f, holdGlowR * 2f);
+                using var holdBrush = new Drawing2D.PathGradientBrush(holdPath)
+                {
+                    CenterPoint = new Drawing.PointF(localCursorX, localCursorY),
+                    InterpolationColors = new Drawing2D.ColorBlend
+                    {
+                        Positions = [0f, 0.45f, 1f],
+                        Colors =
+                        [
+                            Drawing.Color.FromArgb(0, palette.Primary.R, palette.Primary.G, palette.Primary.B),
+                            Drawing.Color.FromArgb(32, palette.Primary.R, palette.Primary.G, palette.Primary.B),
+                            Drawing.Color.FromArgb(58, palette.Spark.R, palette.Spark.G, palette.Spark.B)
+                        ]
+                    }
+                };
+                g.FillEllipse(holdBrush, localCursorX - holdGlowR, localCursorY - holdGlowR, holdGlowR * 2f, holdGlowR * 2f);
+            }
 
-            using var innerFill = new Drawing.SolidBrush(Drawing.Color.FromArgb(24, palette.Primary.R, palette.Primary.G, palette.Primary.B));
-            g.FillEllipse(innerFill, localCursorX - holdR, localCursorY - holdR, holdR * 2f, holdR * 2f);
-
-            using var outerGlow = new Drawing.Pen(Drawing.Color.FromArgb(56, palette.Secondary.R, palette.Secondary.G, palette.Secondary.B), 5.2f * scale);
-            g.DrawEllipse(outerGlow, localCursorX - holdR, localCursorY - holdR, holdR * 2f, holdR * 2f);
-
-            using var coreRing = new Drawing.Pen(Drawing.Color.FromArgb(224, palette.Primary.R, palette.Primary.G, palette.Primary.B), 2.2f * scale);
-            g.DrawEllipse(coreRing, localCursorX - holdR, localCursorY - holdR, holdR * 2f, holdR * 2f);
+            if (holdR > 1.5f)
+            {
+                using var coreRing = new Drawing.Pen(Drawing.Color.FromArgb(125, palette.Primary.R, palette.Primary.G, palette.Primary.B), 1.3f * scale);
+                g.DrawEllipse(coreRing, localCursorX - holdR, localCursorY - holdR, holdR * 2f, holdR * 2f);
+            }
         }
 
-        // 2. 液态高光三层水波纹 + 7 星微粒飞溅 + 右键浮起微气泡 R
+        // 2. 极简柔光水滴点击波纹（平滑羽化光晕面 + 极细低透水波 + 右键浮起 R 徽章）
         foreach (MouseRipple r in snapshot.Ripples)
         {
             float lx = r.ScreenX - captureX;
@@ -126,211 +144,53 @@ internal sealed class InputOverlayRenderer : IDisposable
             if (elapsed < 0 || elapsed >= r.DurationMs) continue;
 
             double t = Math.Clamp(elapsed / (double)r.DurationMs, 0.0, 1.0);
-            double easeQuint = 1.0 - Math.Pow(1.0 - t, 5.0);
-            float inv = (float)(1.0 - t);
+            double ease = 1.0 - Math.Pow(1.0 - t, 4.0);
+            double softFade = Math.Pow(1.0 - t, 2.1);
+            double intensity = r.IsRelease ? 0.65 : 1.0;
             RipplePalette palette = GetButtonPalette(r.Button);
 
-            // 2.1 按下瞬间白热闪点（0..135ms）
-            if (!r.IsRelease && elapsed < 135)
+            // 2.1 平滑羽化径向水光晕（中心微亮 → 边缘全透明）
+            float glowR = (float)(((r.IsRelease ? 8.0 : 10.0) + (r.IsRelease ? 18.0 : 26.0) * ease) * scale);
+            int centerAlpha = (int)Math.Round(128 * Math.Pow(1.0 - t, 3.0) * intensity);
+            int midAlpha = (int)Math.Round(90 * softFade * intensity);
+            int skirtAlpha = (int)Math.Round(36 * softFade * intensity);
+            if (glowR > 2.5f && (centerAlpha > 2 || midAlpha > 2 || skirtAlpha > 2))
             {
-                double ft = elapsed / 135.0;
-                double fEase = 1.0 - Math.Pow(1.0 - ft, 3.0);
-                float fRadius = (float)((5.0 + 13.5 * fEase) * scale);
-                int fAlpha = (int)Math.Round(185 * Math.Pow(1.0 - ft, 1.3));
-                if (fAlpha > 3 && fRadius > 2.5f)
+                using var glowPath = new Drawing2D.GraphicsPath();
+                glowPath.AddEllipse(lx - glowR, ly - glowR, glowR * 2f, glowR * 2f);
+                using var glowBrush = new Drawing2D.PathGradientBrush(glowPath)
                 {
-                    using var flashPath = new Drawing2D.GraphicsPath();
-                    flashPath.AddEllipse(lx - fRadius, ly - fRadius, fRadius * 2f, fRadius * 2f);
-                    using var flashBrush = new Drawing2D.PathGradientBrush(flashPath)
+                    CenterPoint = new Drawing.PointF(lx, ly),
+                    InterpolationColors = new Drawing2D.ColorBlend
                     {
-                        CenterPoint = new Drawing.PointF(lx, ly),
-                        InterpolationColors = new Drawing2D.ColorBlend
-                        {
-                            Positions = [0f, 0.55f, 1f],
-                            Colors =
-                            [
-                                Drawing.Color.FromArgb(0, palette.Primary.R, palette.Primary.G, palette.Primary.B),
-                                Drawing.Color.FromArgb((int)Math.Round(fAlpha * 0.52), palette.Spark.R, palette.Spark.G, palette.Spark.B),
-                                Drawing.Color.FromArgb(fAlpha, 255, 255, 255)
-                            ]
-                        }
-                    };
-                    g.FillEllipse(flashBrush, lx - fRadius, ly - fRadius, fRadius * 2f, fRadius * 2f);
-                }
+                        Positions = [0f, 0.36f, 0.72f, 1f],
+                        Colors =
+                        [
+                            Drawing.Color.FromArgb(0, palette.Primary.R, palette.Primary.G, palette.Primary.B),
+                            Drawing.Color.FromArgb(skirtAlpha, palette.Primary.R, palette.Primary.G, palette.Primary.B),
+                            Drawing.Color.FromArgb(midAlpha, palette.Primary.R, palette.Primary.G, palette.Primary.B),
+                            Drawing.Color.FromArgb(centerAlpha, palette.Spark.R, palette.Spark.G, palette.Spark.B)
+                        ]
+                    }
+                };
+                g.FillEllipse(glowBrush, lx - glowR, ly - glowR, glowR * 2f, glowR * 2f);
             }
 
-            // 2.2 主液态高光波纹（0ms）
-            DrawLiquidWave(
-                g, lx, ly,
-                elapsed, 0, r.DurationMs,
-                startR: 6f, endR: 38f, baseWidth: 3.4f, alphaFactor: 1.0f, withSpecular: true,
-                palette, scale);
-
-            // 2.3 错相第二波（延迟 55ms）
-            if (!r.IsRelease && elapsed > 55 && r.DurationMs > 55)
+            // 2.2 极细低透柔水波（峰值 ~46% 透明，1.45px -> 0.85px）
+            float ringR = (float)(((r.IsRelease ? 6.0 : 7.0) + (r.IsRelease ? 15.0 : 23.0) * ease) * scale);
+            int ringAlpha = (int)Math.Round(118 * softFade * intensity);
+            float ringW = Math.Max(0.8f, (float)((1.45 - 0.6 * t) * scale));
+            if (ringAlpha > 2 && ringR > 1.5f)
             {
-                DrawLiquidWave(
-                    g, lx, ly,
-                    elapsed, 55, r.DurationMs,
-                    startR: 5f, endR: 29f, baseWidth: 2.2f, alphaFactor: 0.78f, withSpecular: true,
-                    palette, scale);
+                using var ringPen = new Drawing.Pen(Drawing.Color.FromArgb(ringAlpha, palette.Primary.R, palette.Primary.G, palette.Primary.B), ringW);
+                g.DrawEllipse(ringPen, lx - ringR, ly - ringR, ringR * 2f, ringR * 2f);
             }
 
-            // 2.4 余韵第三波（延迟 125ms）
-            if (!r.IsRelease && elapsed > 125 && r.DurationMs > 125)
-            {
-                DrawLiquidWave(
-                    g, lx, ly,
-                    elapsed, 125, r.DurationMs,
-                    startR: 4f, endR: 21f, baseWidth: 1.4f, alphaFactor: 0.55f, withSpecular: false,
-                    palette, scale);
-            }
-
-            // 2.5 7 射线星芒微粒飞溅（0..250ms）
-            if (!r.IsRelease && elapsed < 250)
-            {
-                DrawMicroSparks(g, lx, ly, elapsed, r.ScreenX, r.ScreenY, palette, scale);
-            }
-
-            // 2.6 右键专属浮起圆形微气泡 "R"
+            // 2.3 右键专属浮起圆形微气泡 "R"
             if (r.Button == MouseClickButton.Right && !r.IsRelease)
             {
-                DrawRightClickOrb(g, lx, ly, (float)easeQuint, inv, palette, scale, captureW, captureH);
-            }
-        }
-    }
-
-    private static void DrawLiquidWave(
-        Drawing.Graphics g,
-        float lx,
-        float ly,
-        long elapsed,
-        long delayMs,
-        long durationMs,
-        float startR,
-        float endR,
-        float baseWidth,
-        float alphaFactor,
-        bool withSpecular,
-        RipplePalette palette,
-        float scale)
-    {
-        double wt = Math.Clamp((elapsed - delayMs) / (double)(durationMs - delayMs), 0.0, 1.0);
-        double ease = 1.0 - Math.Pow(1.0 - wt, 5.0);
-        float inv = (float)(1.0 - wt);
-        float radius = (float)((startR + (endR - startR) * ease) * scale);
-        if (radius < 1.2f) return;
-
-        // 宽柔边外晕 Pen + 双色对角渐变亮环（避免整圆 PathGradientBrush 软渲拖慢 60 FPS）
-        float diameter = Math.Max(2f, radius * 2f);
-        var ringRect = new Drawing.RectangleF(lx - radius, ly - radius, diameter, diameter);
-        float strokeW = Math.Max(0.8f, (float)((baseWidth - baseWidth * 0.52 * wt) * scale));
-        int glowAlpha = (int)Math.Round(66 * inv * alphaFactor);
-        if (glowAlpha > 2)
-        {
-            using var glowPen = new Drawing.Pen(
-                Drawing.Color.FromArgb(glowAlpha, palette.Primary.R, palette.Primary.G, palette.Primary.B),
-                Math.Max(2f, strokeW + 5.5f * scale));
-            g.DrawEllipse(glowPen, ringRect);
-        }
-
-        int coreAlpha = (int)Math.Round(235 * inv * alphaFactor);
-        if (coreAlpha > 2)
-        {
-            using var ringBrush = new Drawing2D.LinearGradientBrush(
-                ringRect,
-                Drawing.Color.FromArgb(coreAlpha, palette.Primary.R, palette.Primary.G, palette.Primary.B),
-                Drawing.Color.FromArgb(coreAlpha, palette.Secondary.R, palette.Secondary.G, palette.Secondary.B),
-                45f);
-            using var ringPen = new Drawing.Pen(ringBrush, strokeW);
-            g.DrawEllipse(ringPen, ringRect);
-        }
-
-        // 左上白瓷高光月牙 + 右下透光折返弧
-        if (withSpecular && radius > 3.5f)
-        {
-            int specAlpha = (int)Math.Round(215 * inv * alphaFactor);
-            if (specAlpha > 4)
-            {
-                using var specPen = new Drawing.Pen(
-                    Drawing.Color.FromArgb(specAlpha, 255, 255, 255),
-                    Math.Max(0.75f, strokeW * 0.58f))
-                {
-                    StartCap = Drawing2D.LineCap.Round,
-                    EndCap = Drawing2D.LineCap.Round
-                };
-                g.DrawArc(specPen, ringRect, 195f, 95f);
-            }
-
-            int refractAlpha = (int)Math.Round(135 * inv * alphaFactor);
-            if (refractAlpha > 4)
-            {
-                using var refractPen = new Drawing.Pen(
-                    Drawing.Color.FromArgb(refractAlpha, palette.Spark.R, palette.Spark.G, palette.Spark.B),
-                    Math.Max(0.65f, strokeW * 0.42f))
-                {
-                    StartCap = Drawing2D.LineCap.Round,
-                    EndCap = Drawing2D.LineCap.Round
-                };
-                g.DrawArc(refractPen, ringRect, 20f, 75f);
-            }
-        }
-    }
-
-    private static void DrawMicroSparks(
-        Drawing.Graphics g,
-        float lx,
-        float ly,
-        long elapsed,
-        int seedX,
-        int seedY,
-        RipplePalette palette,
-        float scale)
-    {
-        const int rayCount = 7;
-        double st = Math.Clamp(elapsed / 250.0, 0.0, 1.0);
-        double ease = 1.0 - Math.Pow(1.0 - st, 3.0);
-        float fade = (float)Math.Pow(1.0 - st, 1.4);
-        int lineAlpha = (int)Math.Round(195 * fade);
-        int dotAlpha = (int)Math.Round(240 * fade);
-        if (lineAlpha <= 3 && dotAlpha <= 3) return;
-
-        double seedAngle = ((seedX * 31 + seedY * 17) & 0xFF) * (Math.PI * 2.0 / 256.0);
-        float trailLen = (float)(4.8 * (1.0 - st * 0.55) * scale);
-        float dotDiameter = Math.Max(1.4f, (float)((2.4 - 0.9 * st) * scale));
-
-        using var linePen = new Drawing.Pen(
-            Drawing.Color.FromArgb(lineAlpha, palette.Spark.R, palette.Spark.G, palette.Spark.B),
-            Math.Max(0.8f, 1.35f * scale))
-        {
-            StartCap = Drawing2D.LineCap.Round,
-            EndCap = Drawing2D.LineCap.Round
-        };
-        using var dotBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(dotAlpha, 255, 255, 255));
-
-        for (int i = 0; i < rayCount; i++)
-        {
-            double rayFactor = 0.78 + 0.34 * (((i * 3 + (seedX & 3)) % 5) / 4.0);
-            double angle = seedAngle + i * (Math.PI * 2.0 / rayCount);
-            float cos = (float)Math.Cos(angle);
-            float sin = (float)Math.Sin(angle);
-
-            float tipDist = (float)((7.0 + 31.0 * ease) * rayFactor * scale);
-            float tailDist = Math.Max(2f * scale, tipDist - trailLen);
-
-            float x1 = lx + cos * tailDist;
-            float y1 = ly + sin * tailDist;
-            float x2 = lx + cos * tipDist;
-            float y2 = ly + sin * tipDist;
-
-            if (lineAlpha > 3)
-            {
-                g.DrawLine(linePen, x1, y1, x2, y2);
-            }
-            if (dotAlpha > 3)
-            {
-                float r = dotDiameter * 0.5f;
-                g.FillEllipse(dotBrush, x2 - r, y2 - r, dotDiameter, dotDiameter);
+                float orbFade = (float)Math.Pow(1.0 - t, 1.4);
+                DrawRightClickOrb(g, lx, ly, (float)ease, orbFade, palette, scale, captureW, captureH);
             }
         }
     }
