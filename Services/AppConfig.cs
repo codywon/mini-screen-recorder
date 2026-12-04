@@ -34,7 +34,7 @@ internal sealed record RecordingInputOverlayOptions(
     KeystrokeHudPosition KeystrokePosition = KeystrokeHudPosition.BottomRight)
 {
     public static RecordingInputOverlayOptions Default { get; } = new();
-    public bool NeedsMouseHook => ShowMouseClicks;
+    public bool NeedsMouseHook => ShowMouseClicks || NeedsKeyboardHook;
     public bool NeedsKeyboardHook => KeystrokeMode != KeystrokeDisplayMode.Off;
     public bool NeedsAnyOverlay => ShowMouseClicks || NeedsKeyboardHook;
 }

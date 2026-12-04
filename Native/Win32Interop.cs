@@ -30,6 +30,7 @@ internal static class Win32Interop
     public const int WM_RBUTTONUP = 0x0205;
     public const int WM_MBUTTONDOWN = 0x0207;
     public const int WM_MBUTTONUP = 0x0208;
+    public const int WM_MOUSEWHEEL = 0x020A;
 
     public const int SM_CXSCREEN = 0;
     public const int SM_CYSCREEN = 1;

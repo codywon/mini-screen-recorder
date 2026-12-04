@@ -115,8 +115,8 @@ public partial class HotkeySettingsWindow : Wpf.Window
 
         KeystrokeHintText.Text = KeystrokeMode switch
         {
-            KeystrokeDisplayMode.ShortcutsOnly => "推荐：仅显示组合键与功能键（如 Ctrl+C、↵），不录普通打字与密码",
-            KeystrokeDisplayMode.AllKeys => "显示全部按键，输入焦点的密码框将自动遮蔽为 •",
+            KeystrokeDisplayMode.ShortcutsOnly => "推荐：显示组合键、功能键与鼠标点击/滚轮（如 Ctrl+C、Ctrl+滚轮），不录普通打字",
+            KeystrokeDisplayMode.AllKeys => "显示全部按键与鼠标点击/滚轮，输入焦点的密码框将自动遮蔽为 •",
             _ => "已关闭键盘输入显示"
         };
 

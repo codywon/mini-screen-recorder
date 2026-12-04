@@ -680,29 +680,43 @@ public partial class App : Wpf.Application
             shortcutState.OnMouseButtonUp(MouseClickButton.Left, 120, 90, 150);
             shortcutState.OnMouseButtonDown(MouseClickButton.Right, 180, 110, 200);
             shortcutState.OnMouseButtonUp(MouseClickButton.Right, 180, 110, 480); // >=220ms generates release ripple
-            InputOverlaySnapshot clickSnap = shortcutState.CaptureSnapshot(580);
+            InputOverlaySnapshot clickSnap = shortcutState.CaptureSnapshot(640);
             bool mouseStateOk = clickSnap.ShowMouseClicks &&
                                 clickSnap.HeldButton is null &&
                                 clickSnap.Ripples.Count == 2 &&
                                 clickSnap.Ripples[0].Button == MouseClickButton.Right &&
-                                clickSnap.Ripples[1].IsRelease;
+                                clickSnap.Ripples[1].IsRelease &&
+                                clickSnap.Keystrokes.Count == 2 &&
+                                clickSnap.Keystrokes[0].MouseAction == MouseHudAction.LeftClick &&
+                                clickSnap.Keystrokes[0].KeyCaps.SequenceEqual(["左键"]) &&
+                                clickSnap.Keystrokes[1].MouseAction == MouseHudAction.RightClick &&
+                                clickSnap.Keystrokes[1].KeyCaps.SequenceEqual(["右键"]);
 
-            InputOverlaySnapshot expiredSnap = shortcutState.CaptureSnapshot(900);
+            InputOverlaySnapshot expiredSnap = shortcutState.CaptureSnapshot(1200);
             bool mouseExpiredOk = expiredSnap.Ripples.Count == 0;
 
-            shortcutState.OnKeyDown(0x41, 0, 1000); // plain A ignored in ShortcutsOnly
+            shortcutState.OnMouseWheel(120, Win32Interop.MOD_CONTROL, 2500);
+            shortcutState.OnMouseWheel(120, Win32Interop.MOD_CONTROL, 2540);
+            InputOverlaySnapshot wheelSnap = shortcutState.CaptureSnapshot(2580);
+            mouseStateOk &= wheelSnap.Keystrokes.Count == 1 &&
+                            wheelSnap.Keystrokes[0].MouseAction == MouseHudAction.WheelUp &&
+                            wheelSnap.Keystrokes[0].RepeatCount == 2 &&
+                            wheelSnap.Keystrokes[0].KeyCaps.SequenceEqual(["Ctrl", "滚轮 ↑"]) &&
+                            new RecordingInputOverlayOptions(ShowMouseClicks: false, KeystrokeMode: KeystrokeDisplayMode.ShortcutsOnly).NeedsMouseHook;
+
+            shortcutState.OnKeyDown(0x41, 0, 4500); // plain A ignored in ShortcutsOnly
             shortcutState.OnKeyUp(0x41);
-            shortcutState.OnKeyDown(0x70, Win32Interop.MOD_SHIFT, 1020); // Shift+F1 stop hotkey ignored
+            shortcutState.OnKeyDown(0x70, Win32Interop.MOD_SHIFT, 4520); // Shift+F1 stop hotkey ignored
             shortcutState.OnKeyUp(0x70);
-            shortcutState.OnKeyDown(0x50, Win32Interop.MOD_CONTROL | Win32Interop.MOD_SHIFT, 1050); // Ctrl+Shift+P
+            shortcutState.OnKeyDown(0x50, Win32Interop.MOD_CONTROL | Win32Interop.MOD_SHIFT, 4550); // Ctrl+Shift+P
             shortcutState.OnKeyUp(0x50);
-            shortcutState.OnKeyDown(0x5A, Win32Interop.MOD_CONTROL, 1100); // Ctrl+Z #1
-            shortcutState.OnKeyDown(0x5A, Win32Interop.MOD_CONTROL, 1150); // OS key-repeat ignored while held
+            shortcutState.OnKeyDown(0x5A, Win32Interop.MOD_CONTROL, 4600); // Ctrl+Z #1
+            shortcutState.OnKeyDown(0x5A, Win32Interop.MOD_CONTROL, 4650); // OS key-repeat ignored while held
             shortcutState.OnKeyUp(0x5A);
-            shortcutState.OnKeyDown(0x5A, Win32Interop.MOD_CONTROL, 1250); // Ctrl+Z #2 folded
+            shortcutState.OnKeyDown(0x5A, Win32Interop.MOD_CONTROL, 4750); // Ctrl+Z #2 folded
             shortcutState.OnKeyUp(0x5A);
 
-            InputOverlaySnapshot keySnap = shortcutState.CaptureSnapshot(1300);
+            InputOverlaySnapshot keySnap = shortcutState.CaptureSnapshot(4800);
             bool shortcutStateOk = keySnap.Keystrokes.Count == 2 &&
                                    keySnap.Keystrokes[0].KeyCaps.SequenceEqual(["Ctrl", "Shift", "P"]) &&
                                    keySnap.Keystrokes[1].KeyCaps.SequenceEqual(["Ctrl", "Z"]) &&
@@ -806,6 +820,18 @@ public partial class App : Wpf.Application
                     }
                 }
 
+                // Mouse + modifier HUD vector icon rendering check
+                overlayG.Clear(Drawing.Color.Black);
+                overlayRenderer.DrawKeystrokeHudOnGraphics(overlayG, 640, 360, wheelSnap);
+                for (int py = 250; py < 360; py += 2)
+                {
+                    for (int px = 420; px < 640; px += 2)
+                    {
+                        Drawing.Color c = overlayBmp.GetPixel(px, py);
+                        if (c.R > 8 || c.G > 8 || c.B > 8) drawnOverlayPixels++;
+                    }
+                }
+
                 // Narrow region should fit cleanly without throwing or clipping.
                 overlayG.Clear(Drawing.Color.Black);
                 overlayRenderer.DrawKeystrokeHudOnGraphics(overlayG, 180, 140, renderSnap);
@@ -820,12 +846,12 @@ public partial class App : Wpf.Application
             }
 
             // Reconcile stuck hold/key after UIPI elevated window release & verify tracker lifecycle.
-            shortcutState.OnMouseButtonDown(MouseClickButton.Left, 100, 100, 1400);
-            shortcutState.OnKeyDown(0x42, Win32Interop.MOD_CONTROL, 1410);
+            shortcutState.OnMouseButtonDown(MouseClickButton.Left, 100, 100, 4900);
+            shortcutState.OnKeyDown(0x42, Win32Interop.MOD_CONTROL, 4910);
             shortcutState.ReconcilePhysicalKeyStates(_ => false);
-            InputOverlaySnapshot reconciledSnap = shortcutState.CaptureSnapshot(1420);
-            shortcutState.OnKeyDown(0x42, Win32Interop.MOD_CONTROL, 1430);
-            InputOverlaySnapshot afterReconcileKey = shortcutState.CaptureSnapshot(1440);
+            InputOverlaySnapshot reconciledSnap = shortcutState.CaptureSnapshot(4920);
+            shortcutState.OnKeyDown(0x42, Win32Interop.MOD_CONTROL, 4930);
+            InputOverlaySnapshot afterReconcileKey = shortcutState.CaptureSnapshot(4940);
             bool reconcileOk = reconciledSnap.HeldButton is null &&
                                afterReconcileKey.Keystrokes.Count == 3 &&
                                afterReconcileKey.Keystrokes[^1].RepeatCount == 2;

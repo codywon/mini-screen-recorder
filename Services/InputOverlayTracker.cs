@@ -13,6 +13,16 @@ internal enum MouseClickButton
     Middle
 }
 
+internal enum MouseHudAction
+{
+    None,
+    LeftClick,
+    RightClick,
+    MiddleClick,
+    WheelUp,
+    WheelDown
+}
+
 internal readonly record struct MouseRipple(
     int ScreenX,
     int ScreenY,
@@ -29,7 +39,8 @@ internal sealed record KeystrokeHudItem(
     int RepeatCount,
     long CreatedMs,
     long LastUpdatedMs,
-    float Opacity);
+    float Opacity,
+    MouseHudAction MouseAction = MouseHudAction.None);
 
 internal sealed record InputOverlaySnapshot(
     bool ShowMouseClicks,
@@ -41,7 +52,7 @@ internal sealed record InputOverlaySnapshot(
 
 internal sealed class InputOverlayState
 {
-    public const long RippleDurationMs = 460;
+    public const long RippleDurationMs = 520;
     public const long ReleaseRippleDurationMs = 260;
     public const long DragThresholdHoldMs = 220;
     public const long KeyHoldMs = 1400;
@@ -57,6 +68,7 @@ internal sealed class InputOverlayState
         public string CanonicalKey { get; set; } = string.Empty;
         public string[] KeyCaps { get; set; } = [];
         public bool IsTextRun { get; set; }
+        public MouseHudAction MouseAction { get; set; }
         public int RepeatCount { get; set; } = 1;
         public long CreatedMs { get; init; }
         public long LastUpdatedMs { get; set; }
@@ -73,12 +85,45 @@ internal sealed class InputOverlayState
         _options = options;
     }
 
-    public void OnMouseButtonDown(MouseClickButton button, int screenX, int screenY, long nowMs)
+    public void OnMouseButtonDown(MouseClickButton button, int screenX, int screenY, long nowMs, uint modifiers = 0)
     {
-        if (!_options.ShowMouseClicks) return;
+        if (_options.ShowMouseClicks)
+        {
+            _heldButton = new ActiveMouseHold(button, nowMs);
+            AddRipple(new MouseRipple(screenX, screenY, button, nowMs, RippleDurationMs, IsRelease: false));
+        }
 
-        _heldButton = new ActiveMouseHold(button, nowMs);
-        AddRipple(new MouseRipple(screenX, screenY, button, nowMs, RippleDurationMs, IsRelease: false));
+        if (_options.KeystrokeMode != KeystrokeDisplayMode.Off)
+        {
+            MouseHudAction action = button switch
+            {
+                MouseClickButton.Right => MouseHudAction.RightClick,
+                MouseClickButton.Middle => MouseHudAction.MiddleClick,
+                _ => MouseHudAction.LeftClick
+            };
+            RecordMouseHudAction(action, modifiers, nowMs);
+        }
+    }
+
+    public void OnMouseWheel(int delta, uint modifiers, long nowMs)
+    {
+        if (_options.KeystrokeMode == KeystrokeDisplayMode.Off || delta == 0) return;
+
+        RecordMouseHudAction(delta > 0 ? MouseHudAction.WheelUp : MouseHudAction.WheelDown, modifiers, nowMs);
+    }
+
+    private void RecordMouseHudAction(MouseHudAction action, uint modifiers, long nowMs)
+    {
+        var caps = BuildModifierCaps(modifiers);
+        caps.Add(action switch
+        {
+            MouseHudAction.RightClick => "右键",
+            MouseHudAction.MiddleClick => "中键",
+            MouseHudAction.WheelUp => "滚轮 ↑",
+            MouseHudAction.WheelDown => "滚轮 ↓",
+            _ => "左键"
+        });
+        AppendDiscreteEntry([.. caps], nowMs, action);
     }
 
     public void OnMouseButtonUp(MouseClickButton button, int screenX, int screenY, long nowMs)
@@ -149,13 +194,23 @@ internal sealed class InputOverlayState
             return;
         }
 
+        var caps = BuildModifierCaps(modifiers);
+        caps.Add(FormatDiscreteKeyCap(vk));
+        AppendDiscreteEntry([.. caps], nowMs);
+    }
+
+    private static List<string> BuildModifierCaps(uint modifiers)
+    {
         var caps = new List<string>(5);
         if ((modifiers & Win32Interop.MOD_CONTROL) != 0) caps.Add("Ctrl");
         if ((modifiers & Win32Interop.MOD_ALT) != 0) caps.Add("Alt");
         if ((modifiers & Win32Interop.MOD_SHIFT) != 0) caps.Add("Shift");
         if ((modifiers & Win32Interop.MOD_WIN) != 0) caps.Add("Win");
-        caps.Add(FormatDiscreteKeyCap(vk));
+        return caps;
+    }
 
+    private void AppendDiscreteEntry(string[] caps, long nowMs, MouseHudAction mouseAction = MouseHudAction.None)
+    {
         string canonical = string.Join("+", caps);
         if (_keyEntries.Count > 0 &&
             !_keyEntries[^1].IsTextRun &&
@@ -170,8 +225,9 @@ internal sealed class InputOverlayState
         AppendKeyEntry(new MutableKeyEntry
         {
             CanonicalKey = canonical,
-            KeyCaps = [.. caps],
+            KeyCaps = caps,
             IsTextRun = false,
+            MouseAction = mouseAction,
             RepeatCount = 1,
             CreatedMs = nowMs,
             LastUpdatedMs = nowMs
@@ -244,7 +300,8 @@ internal sealed class InputOverlayState
                     entry.RepeatCount,
                     entry.CreatedMs,
                     entry.LastUpdatedMs,
-                    opacity));
+                    opacity,
+                    entry.MouseAction));
             }
         }
 
@@ -394,6 +451,7 @@ internal sealed class InputOverlayTracker : IDisposable
     {
         MouseDown,
         MouseUp,
+        MouseWheel,
         KeyDown,
         KeyUp
     }
@@ -403,6 +461,7 @@ internal sealed class InputOverlayTracker : IDisposable
         MouseClickButton MouseButton,
         int ScreenX,
         int ScreenY,
+        int WheelDelta,
         uint VirtualKey,
         uint Modifiers,
         bool CapsLock,
@@ -460,7 +519,7 @@ internal sealed class InputOverlayTracker : IDisposable
             switch (ev.Kind)
             {
                 case RawEventKind.MouseDown:
-                    _state.OnMouseButtonDown(ev.MouseButton, ev.ScreenX, ev.ScreenY, ev.TimestampMs);
+                    _state.OnMouseButtonDown(ev.MouseButton, ev.ScreenX, ev.ScreenY, ev.TimestampMs, ev.Modifiers);
                     if (_options.KeystrokeMode == KeystrokeDisplayMode.AllKeys)
                     {
                         TriggerPasswordProbe(nowMs, force: true);
@@ -468,6 +527,9 @@ internal sealed class InputOverlayTracker : IDisposable
                     break;
                 case RawEventKind.MouseUp:
                     _state.OnMouseButtonUp(ev.MouseButton, ev.ScreenX, ev.ScreenY, ev.TimestampMs);
+                    break;
+                case RawEventKind.MouseWheel:
+                    _state.OnMouseWheel(ev.WheelDelta, ev.Modifiers, ev.TimestampMs);
                     break;
                 case RawEventKind.KeyDown:
                     if (_options.KeystrokeMode == KeystrokeDisplayMode.AllKeys && ev.VirtualKey is 0x09 or 0x0D)
@@ -578,6 +640,26 @@ internal sealed class InputOverlayTracker : IDisposable
         if (nCode >= 0 && lParam != IntPtr.Zero)
         {
             int msg = wParam.ToInt32();
+            if (msg == Win32Interop.WM_MOUSEWHEEL)
+            {
+                var wheelInfo = Marshal.PtrToStructure<Win32Interop.MSLLHOOKSTRUCT>(lParam);
+                int delta = unchecked((short)(wheelInfo.mouseData >> 16));
+                if (delta != 0)
+                {
+                    _rawQueue.Enqueue(new RawInputEvent(
+                        RawEventKind.MouseWheel,
+                        MouseClickButton.Middle,
+                        wheelInfo.pt.X,
+                        wheelInfo.pt.Y,
+                        delta,
+                        0,
+                        ReadCurrentModifiers(),
+                        false,
+                        _clock.ElapsedMilliseconds));
+                }
+                return Win32Interop.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+            }
+
             RawEventKind? kind = msg switch
             {
                 Win32Interop.WM_LBUTTONDOWN or Win32Interop.WM_RBUTTONDOWN or Win32Interop.WM_MBUTTONDOWN => RawEventKind.MouseDown,
@@ -595,6 +677,7 @@ internal sealed class InputOverlayTracker : IDisposable
                 };
 
                 var info = Marshal.PtrToStructure<Win32Interop.MSLLHOOKSTRUCT>(lParam);
+                uint mods = kind.Value == RawEventKind.MouseDown ? ReadCurrentModifiers() : 0;
                 _rawQueue.Enqueue(new RawInputEvent(
                     kind.Value,
                     btn,
@@ -602,6 +685,7 @@ internal sealed class InputOverlayTracker : IDisposable
                     info.pt.Y,
                     0,
                     0,
+                    mods,
                     false,
                     _clock.ElapsedMilliseconds));
             }
@@ -626,6 +710,7 @@ internal sealed class InputOverlayTracker : IDisposable
                 _rawQueue.Enqueue(new RawInputEvent(
                     isDown ? RawEventKind.KeyDown : RawEventKind.KeyUp,
                     MouseClickButton.Left,
+                    0,
                     0,
                     0,
                     info.vkCode,

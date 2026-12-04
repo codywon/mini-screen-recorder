@@ -13,6 +13,8 @@ internal sealed class InputOverlayRenderer : IDisposable
     private const float LogicalTextPadX = 18f;
     private const float LogicalCaretReserve = 8f;
     private const float LogicalCapPadX = 11f;
+    private const float LogicalMouseIconW = 13f;
+    private const float LogicalMouseIconGap = 6f;
     private const float LogicalPlusWidth = 15f;
     private const float LogicalStackGap = 10f;
 
@@ -22,7 +24,6 @@ internal sealed class InputOverlayRenderer : IDisposable
     private readonly Drawing.Font _typingFont = CreateTypingFont();
     private readonly Drawing.Font _plusFont = new("Segoe UI", 13.5f, Drawing.FontStyle.Regular, Drawing.GraphicsUnit.Pixel);
     private readonly Drawing.Font _repeatFont = new("Segoe UI", 13f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
-    private readonly Drawing.Font _orbFont = new("Segoe UI", 11.5f, Drawing.FontStyle.Bold, Drawing.GraphicsUnit.Pixel);
     private readonly Drawing.StringFormat _centerFormat = new(Drawing.StringFormat.GenericTypographic)
     {
         Alignment = Drawing.StringAlignment.Center,
@@ -90,7 +91,7 @@ internal sealed class InputOverlayRenderer : IDisposable
         float scale = Math.Clamp(captureH / 1080f, 0.78f, 1.85f);
         float localCursorX = cursorScreenX - captureX;
         float localCursorY = cursorScreenY - captureY;
-        float boundPad = 60f * scale;
+        float boundPad = 68f * scale;
         bool cursorInBounds = cursorVisible &&
                               localCursorX >= -boundPad && localCursorX <= captureW + boundPad &&
                               localCursorY >= -boundPad && localCursorY <= captureH + boundPad;
@@ -130,7 +131,7 @@ internal sealed class InputOverlayRenderer : IDisposable
             }
         }
 
-        // 2. 极简柔光水滴点击波纹（平滑羽化光晕面 + 极细低透水波 + 右键浮起 R 徽章）
+        // 2. 商业级中空玻璃感水波纹（瞬时水珠核 + 舒展中空波峰双边环 + 错相回响细环）
         foreach (MouseRipple r in snapshot.Ripples)
         {
             float lx = r.ScreenX - captureX;
@@ -144,102 +145,119 @@ internal sealed class InputOverlayRenderer : IDisposable
             if (elapsed < 0 || elapsed >= r.DurationMs) continue;
 
             double t = Math.Clamp(elapsed / (double)r.DurationMs, 0.0, 1.0);
-            double ease = 1.0 - Math.Pow(1.0 - t, 4.0);
-            double softFade = Math.Pow(1.0 - t, 2.1);
-            double intensity = r.IsRelease ? 0.65 : 1.0;
+            double ease = 1.0 - Math.Pow(1.0 - t, 3.0);
+            double fade = Math.Pow(1.0 - t, 1.55);
+            double intensity = r.IsRelease ? 0.68 : 1.0;
             RipplePalette palette = GetButtonPalette(r.Button);
 
-            // 2.1 平滑羽化径向水光晕（中心微亮 → 边缘全透明）
-            float glowR = (float)(((r.IsRelease ? 8.0 : 10.0) + (r.IsRelease ? 18.0 : 26.0) * ease) * scale);
-            int centerAlpha = (int)Math.Round(128 * Math.Pow(1.0 - t, 3.0) * intensity);
-            int midAlpha = (int)Math.Round(90 * softFade * intensity);
-            int skirtAlpha = (int)Math.Round(36 * softFade * intensity);
-            if (glowR > 2.5f && (centerAlpha > 2 || midAlpha > 2 || skirtAlpha > 2))
+            // 2.1 触碰瞬间饱满迷你水珠核（0..130ms，体现按下手感）
+            if (!r.IsRelease && elapsed < 130)
             {
-                using var glowPath = new Drawing2D.GraphicsPath();
-                glowPath.AddEllipse(lx - glowR, ly - glowR, glowR * 2f, glowR * 2f);
-                using var glowBrush = new Drawing2D.PathGradientBrush(glowPath)
+                double pt = elapsed / 130.0;
+                double pEase = 1.0 - Math.Pow(1.0 - pt, 3.0);
+                float dotR = (float)((5.5 + 8.5 * pEase) * scale);
+                int dotAlpha = (int)Math.Round(135 * Math.Pow(1.0 - pt, 1.8));
+                if (dotR > 2.5f && dotAlpha > 3)
                 {
-                    CenterPoint = new Drawing.PointF(lx, ly),
-                    InterpolationColors = new Drawing2D.ColorBlend
+                    using var dotPath = new Drawing2D.GraphicsPath();
+                    dotPath.AddEllipse(lx - dotR, ly - dotR, dotR * 2f, dotR * 2f);
+                    using var dotBrush = new Drawing2D.PathGradientBrush(dotPath)
                     {
-                        Positions = [0f, 0.36f, 0.72f, 1f],
-                        Colors =
-                        [
-                            Drawing.Color.FromArgb(0, palette.Primary.R, palette.Primary.G, palette.Primary.B),
-                            Drawing.Color.FromArgb(skirtAlpha, palette.Primary.R, palette.Primary.G, palette.Primary.B),
-                            Drawing.Color.FromArgb(midAlpha, palette.Primary.R, palette.Primary.G, palette.Primary.B),
-                            Drawing.Color.FromArgb(centerAlpha, palette.Spark.R, palette.Spark.G, palette.Spark.B)
-                        ]
+                        CenterPoint = new Drawing.PointF(lx, ly),
+                        InterpolationColors = new Drawing2D.ColorBlend
+                        {
+                            Positions = [0f, 1f],
+                            Colors =
+                            [
+                                Drawing.Color.FromArgb(0, palette.Primary.R, palette.Primary.G, palette.Primary.B),
+                                Drawing.Color.FromArgb(dotAlpha, palette.Spark.R, palette.Spark.G, palette.Spark.B)
+                            ]
+                        }
+                    };
+                    g.FillEllipse(dotBrush, lx - dotR, ly - dotR, dotR * 2f, dotR * 2f);
+                }
+            }
+
+            // 2.2 主水波（舒展 9->46px：外亮内空波峰环面 + 双色对角亮边 + 左上白色玻璃高光月牙）
+            float r1 = (float)(((r.IsRelease ? 7.0 : 9.0) + (r.IsRelease ? 25.0 : 37.0) * ease) * scale);
+            if (r1 > 3f)
+            {
+                int crestAlpha = (int)Math.Round(72 * fade * intensity);
+                int innerAlpha = (int)Math.Round(18 * fade * intensity);
+                if (crestAlpha > 2)
+                {
+                    using var crestPath = new Drawing2D.GraphicsPath();
+                    crestPath.AddEllipse(lx - r1, ly - r1, r1 * 2f, r1 * 2f);
+                    using var crestBrush = new Drawing2D.PathGradientBrush(crestPath)
+                    {
+                        CenterPoint = new Drawing.PointF(lx, ly),
+                        InterpolationColors = new Drawing2D.ColorBlend
+                        {
+                            Positions = [0f, 0.28f, 0.56f, 1f],
+                            Colors =
+                            [
+                                Drawing.Color.FromArgb(crestAlpha, palette.Secondary.R, palette.Secondary.G, palette.Secondary.B),
+                                Drawing.Color.FromArgb(innerAlpha, palette.Primary.R, palette.Primary.G, palette.Primary.B),
+                                Drawing.Color.FromArgb(0, palette.Primary.R, palette.Primary.G, palette.Primary.B),
+                                Drawing.Color.FromArgb(0, palette.Primary.R, palette.Primary.G, palette.Primary.B)
+                            ]
+                        }
+                    };
+                    g.FillEllipse(crestBrush, lx - r1, ly - r1, r1 * 2f, r1 * 2f);
+                }
+
+                float diameter = Math.Max(2f, r1 * 2f);
+                var rimRect = new Drawing.RectangleF(lx - r1, ly - r1, diameter, diameter);
+                float strokeW = Math.Max(0.9f, (float)((2.2 - 1.15 * t) * scale));
+                int rimAlpha = (int)Math.Round(195 * fade * intensity);
+                if (rimAlpha > 2)
+                {
+                    using var rimBrush = new Drawing2D.LinearGradientBrush(
+                        rimRect,
+                        Drawing.Color.FromArgb(rimAlpha, palette.Secondary.R, palette.Secondary.G, palette.Secondary.B),
+                        Drawing.Color.FromArgb(rimAlpha, palette.Primary.R, palette.Primary.G, palette.Primary.B),
+                        45f);
+                    using var rimPen = new Drawing.Pen(rimBrush, strokeW);
+                    g.DrawEllipse(rimPen, rimRect);
+                }
+
+                if (r1 > 5f)
+                {
+                    float specR = r1 - strokeW * 0.55f;
+                    int specAlpha = (int)Math.Round(145 * fade * intensity);
+                    if (specR > 2.5f && specAlpha > 3)
+                    {
+                        var specRect = new Drawing.RectangleF(lx - specR, ly - specR, specR * 2f, specR * 2f);
+                        using var specPen = new Drawing.Pen(
+                            Drawing.Color.FromArgb(specAlpha, 255, 255, 255),
+                            Math.Max(0.7f, 0.9f * scale))
+                        {
+                            StartCap = Drawing2D.LineCap.Round,
+                            EndCap = Drawing2D.LineCap.Round
+                        };
+                        g.DrawArc(specPen, specRect, 195f, 110f);
                     }
-                };
-                g.FillEllipse(glowBrush, lx - glowR, ly - glowR, glowR * 2f, glowR * 2f);
+                }
             }
 
-            // 2.2 极细低透柔水波（峰值 ~46% 透明，1.45px -> 0.85px）
-            float ringR = (float)(((r.IsRelease ? 6.0 : 7.0) + (r.IsRelease ? 15.0 : 23.0) * ease) * scale);
-            int ringAlpha = (int)Math.Round(118 * softFade * intensity);
-            float ringW = Math.Max(0.8f, (float)((1.45 - 0.6 * t) * scale));
-            if (ringAlpha > 2 && ringR > 1.5f)
+            // 2.3 错相回响细波（延迟 95ms 跟出，轻盈收尾）
+            if (!r.IsRelease && elapsed > 95 && r.DurationMs > 95)
             {
-                using var ringPen = new Drawing.Pen(Drawing.Color.FromArgb(ringAlpha, palette.Primary.R, palette.Primary.G, palette.Primary.B), ringW);
-                g.DrawEllipse(ringPen, lx - ringR, ly - ringR, ringR * 2f, ringR * 2f);
-            }
-
-            // 2.3 右键专属浮起圆形微气泡 "R"
-            if (r.Button == MouseClickButton.Right && !r.IsRelease)
-            {
-                float orbFade = (float)Math.Pow(1.0 - t, 1.4);
-                DrawRightClickOrb(g, lx, ly, (float)ease, orbFade, palette, scale, captureW, captureH);
+                double t2 = Math.Clamp((elapsed - 95.0) / (r.DurationMs - 95.0), 0.0, 1.0);
+                double ease2 = 1.0 - Math.Pow(1.0 - t2, 3.0);
+                double fade2 = Math.Pow(1.0 - t2, 1.65);
+                float r2 = (float)((7.0 + 30.0 * ease2) * scale);
+                int alpha2 = (int)Math.Round(125 * fade2);
+                float w2 = Math.Max(0.7f, (float)((1.35 - 0.65 * t2) * scale));
+                if (r2 > 1.5f && alpha2 > 2)
+                {
+                    using var echoPen = new Drawing.Pen(
+                        Drawing.Color.FromArgb(alpha2, palette.Secondary.R, palette.Secondary.G, palette.Secondary.B),
+                        w2);
+                    g.DrawEllipse(echoPen, lx - r2, ly - r2, r2 * 2f, r2 * 2f);
+                }
             }
         }
-    }
-
-    private void DrawRightClickOrb(
-        Drawing.Graphics g,
-        float lx,
-        float ly,
-        float ease,
-        float inv,
-        RipplePalette palette,
-        float scale,
-        int captureW,
-        int captureH)
-    {
-        const float logicalOrb = 20f;
-        float orbPx = logicalOrb * scale;
-        float centerX = Math.Clamp(lx + 18f * scale, orbPx * 0.6f + 4f, Math.Max(orbPx * 0.6f + 4f, captureW - orbPx * 0.6f - 4f));
-        float centerY = Math.Clamp(ly - (16f + 14f * ease) * scale, orbPx * 0.6f + 4f, Math.Max(orbPx * 0.6f + 4f, captureH - orbPx * 0.6f - 4f));
-
-        int shadowAlpha = (int)Math.Round(85 * inv);
-        int topAlpha = (int)Math.Round(244 * inv);
-        int rimAlpha = (int)Math.Round(205 * inv);
-        int textAlpha = (int)Math.Round(250 * inv);
-        if (topAlpha <= 4) return;
-
-        Drawing2D.GraphicsState saved = g.Save();
-        g.TranslateTransform(centerX, centerY);
-        g.ScaleTransform(scale, scale);
-
-        const float r = logicalOrb / 2f;
-        using var shadowBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(shadowAlpha, 15, 23, 42));
-        g.FillEllipse(shadowBrush, -r + 1f, -r + 2f, logicalOrb, logicalOrb);
-
-        var rect = new Drawing.RectangleF(-r, -r, logicalOrb, logicalOrb);
-        using var orbBrush = new Drawing2D.LinearGradientBrush(
-            rect,
-            Drawing.Color.FromArgb(topAlpha, palette.Primary.R, palette.Primary.G, palette.Primary.B),
-            Drawing.Color.FromArgb(topAlpha, palette.Secondary.R, palette.Secondary.G, palette.Secondary.B),
-            45f);
-        g.FillEllipse(orbBrush, rect);
-
-        using var rimPen = new Drawing.Pen(Drawing.Color.FromArgb(rimAlpha, 255, 247, 237), 1.1f);
-        g.DrawEllipse(rimPen, rect);
-
-        using var textBrush = new Drawing.SolidBrush(Drawing.Color.FromArgb(textAlpha, 255, 255, 255));
-        g.DrawString("R", _orbFont, textBrush, rect, _centerFormat);
-
-        g.Restore(saved);
     }
 
     public void DrawKeystrokeHud(IntPtr memDc, int captureW, int captureH, InputOverlaySnapshot snapshot)
@@ -381,8 +399,11 @@ internal sealed class InputOverlayRenderer : IDisposable
         {
             string cap = item.KeyCaps[i];
             isModifier[i] = cap is "Ctrl" or "Alt" or "Shift" or "Win";
+            bool isMouseCap = item.MouseAction != MouseHudAction.None && i == item.KeyCaps.Length - 1;
             Drawing.SizeF sz = g.MeasureString(cap, _keyFont, 260, _centerFormat);
-            float w = Math.Max(LogicalCapHeight + 2f, sz.Width + LogicalCapPadX * 2f);
+            float w = isMouseCap
+                ? Math.Max(LogicalCapHeight + 2f, LogicalCapPadX + LogicalMouseIconW + LogicalMouseIconGap + sz.Width + LogicalCapPadX)
+                : Math.Max(LogicalCapHeight + 2f, sz.Width + LogicalCapPadX * 2f);
             capWidths[i] = w;
             contentW += w;
             if (i < item.KeyCaps.Length - 1)
@@ -555,6 +576,8 @@ internal sealed class InputOverlayRenderer : IDisposable
         {
             float cw = Math.Max(2f, layout.CapWidths[i]);
             bool isMod = layout.IsModifierCap[i];
+            bool isMouseCap = layout.Item.MouseAction != MouseHudAction.None && i == layout.Item.KeyCaps.Length - 1;
+            Drawing.Color accent = isMouseCap ? GetMouseActionAccent(layout.Item.MouseAction) : Drawing.Color.Empty;
 
             // 3D 键帽底部立体厚度基座
             using Drawing2D.GraphicsPath basePath = CreateRoundedRectPath(cx, capY + LogicalCapExtrusion, cw, LogicalCapHeight, 9f);
@@ -577,12 +600,27 @@ internal sealed class InputOverlayRenderer : IDisposable
                 Drawing2D.LinearGradientMode.Vertical);
             g.FillPath(capBrush, capPath);
 
-            using var rimPen = new Drawing.Pen(isMod
-                ? Drawing.Color.FromArgb((int)Math.Round(120 * alpha), 191, 219, 254)
-                : Drawing.Color.FromArgb((int)Math.Round(78 * alpha), 255, 255, 255), 1f);
+            using var rimPen = new Drawing.Pen(isMouseCap
+                ? Drawing.Color.FromArgb((int)Math.Round(155 * alpha), accent.R, accent.G, accent.B)
+                : isMod
+                    ? Drawing.Color.FromArgb((int)Math.Round(120 * alpha), 191, 219, 254)
+                    : Drawing.Color.FromArgb((int)Math.Round(78 * alpha), 255, 255, 255), 1f);
             g.DrawPath(rimPen, capPath);
 
-            g.DrawString(layout.Item.KeyCaps[i], _keyFont, keyTextBrush, capRect, _centerFormat);
+            if (isMouseCap)
+            {
+                float iconX = cx + LogicalCapPadX;
+                float iconY = capY + (LogicalCapHeight - 19f) / 2f;
+                DrawMiniMouseIcon(g, iconX, iconY, layout.Item.MouseAction, accent, alpha);
+
+                float labelX = iconX + LogicalMouseIconW + LogicalMouseIconGap;
+                float labelW = Math.Max(8f, cw - LogicalCapPadX * 2f - LogicalMouseIconW - LogicalMouseIconGap);
+                g.DrawString(layout.Item.KeyCaps[i], _keyFont, keyTextBrush, new Drawing.RectangleF(labelX, capY, labelW, LogicalCapHeight), _typingFormat);
+            }
+            else
+            {
+                g.DrawString(layout.Item.KeyCaps[i], _keyFont, keyTextBrush, capRect, _centerFormat);
+            }
             cx += cw;
 
             if (i < layout.Item.KeyCaps.Length - 1)
@@ -610,20 +648,75 @@ internal sealed class InputOverlayRenderer : IDisposable
         }
     }
 
+    private static void DrawMiniMouseIcon(
+        Drawing.Graphics g,
+        float x,
+        float y,
+        MouseHudAction action,
+        Drawing.Color accent,
+        float alpha)
+    {
+        const float w = LogicalMouseIconW;
+        const float h = 19f;
+        float midX = x + w / 2f;
+        float splitY = y + 8.6f;
+
+        using Drawing2D.GraphicsPath bodyPath = CreateRoundedRectPath(x, y, w, h, 6f);
+        Drawing2D.GraphicsState saved = g.Save();
+        g.SetClip(bodyPath, Drawing2D.CombineMode.Intersect);
+
+        using var bodyBg = new Drawing.SolidBrush(Drawing.Color.FromArgb((int)Math.Round(235 * alpha), 15, 23, 42));
+        g.FillRectangle(bodyBg, x, y, w, h);
+
+        if (action == MouseHudAction.LeftClick)
+        {
+            using var leftFill = new Drawing.SolidBrush(Drawing.Color.FromArgb((int)Math.Round(240 * alpha), accent.R, accent.G, accent.B));
+            g.FillRectangle(leftFill, x, y, w / 2f, splitY - y);
+        }
+        else if (action == MouseHudAction.RightClick)
+        {
+            using var rightFill = new Drawing.SolidBrush(Drawing.Color.FromArgb((int)Math.Round(240 * alpha), accent.R, accent.G, accent.B));
+            g.FillRectangle(rightFill, midX, y, w / 2f, splitY - y);
+        }
+
+        using var seamPen = new Drawing.Pen(Drawing.Color.FromArgb((int)Math.Round(150 * alpha), 148, 163, 184), 0.9f);
+        g.DrawLine(seamPen, x, splitY, x + w, splitY);
+        g.DrawLine(seamPen, midX, y, midX, splitY);
+        g.Restore(saved);
+
+        using var outlinePen = new Drawing.Pen(Drawing.Color.FromArgb((int)Math.Round(215 * alpha), 203, 213, 225), 1.2f);
+        g.DrawPath(outlinePen, bodyPath);
+
+        bool wheelActive = action is MouseHudAction.MiddleClick or MouseHudAction.WheelUp or MouseHudAction.WheelDown;
+        using Drawing2D.GraphicsPath wheelPath = CreateRoundedRectPath(x + 5.1f, y + 3.0f, 2.8f, 5.4f, 1.4f);
+        using var wheelFill = new Drawing.SolidBrush(wheelActive
+            ? Drawing.Color.FromArgb((int)Math.Round(248 * alpha), accent.R, accent.G, accent.B)
+            : Drawing.Color.FromArgb((int)Math.Round(210 * alpha), 148, 163, 184));
+        g.FillPath(wheelFill, wheelPath);
+    }
+
+    private static Drawing.Color GetMouseActionAccent(MouseHudAction action) => action switch
+    {
+        MouseHudAction.RightClick => Drawing.Color.FromArgb(251, 146, 60),
+        MouseHudAction.MiddleClick => Drawing.Color.FromArgb(52, 211, 153),
+        MouseHudAction.WheelDown => Drawing.Color.FromArgb(129, 140, 248),
+        _ => Drawing.Color.FromArgb(56, 189, 248)
+    };
+
     private static RipplePalette GetButtonPalette(MouseClickButton button) => button switch
     {
         MouseClickButton.Right => new RipplePalette(
-            Drawing.Color.FromArgb(251, 146, 60),
-            Drawing.Color.FromArgb(244, 63, 94),
-            Drawing.Color.FromArgb(254, 215, 170)),
+            Drawing.Color.FromArgb(249, 115, 22),
+            Drawing.Color.FromArgb(251, 113, 133),
+            Drawing.Color.FromArgb(255, 237, 213)),
         MouseClickButton.Middle => new RipplePalette(
+            Drawing.Color.FromArgb(16, 185, 129),
             Drawing.Color.FromArgb(52, 211, 153),
-            Drawing.Color.FromArgb(20, 184, 166),
-            Drawing.Color.FromArgb(167, 243, 208)),
+            Drawing.Color.FromArgb(209, 250, 229)),
         _ => new RipplePalette(
+            Drawing.Color.FromArgb(14, 165, 233),
             Drawing.Color.FromArgb(56, 189, 248),
-            Drawing.Color.FromArgb(59, 130, 246),
-            Drawing.Color.FromArgb(186, 230, 253))
+            Drawing.Color.FromArgb(224, 242, 254))
     };
 
     private static Drawing2D.GraphicsPath CreateRoundedRectPath(float x, float y, float w, float h, float r)
@@ -652,7 +745,6 @@ internal sealed class InputOverlayRenderer : IDisposable
         _typingFont.Dispose();
         _plusFont.Dispose();
         _repeatFont.Dispose();
-        _orbFont.Dispose();
         _centerFormat.Dispose();
         _typingFormat.Dispose();
     }
