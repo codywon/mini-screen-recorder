@@ -16,6 +16,21 @@ internal static class Win32Interop
 
     public const int WM_HOTKEY = 0x0312;
 
+    public const int WH_KEYBOARD_LL = 13;
+    public const int WH_MOUSE_LL = 14;
+    public const uint WM_QUIT = 0x0012;
+    public const uint PM_NOREMOVE = 0x0000;
+    public const int WM_KEYDOWN = 0x0100;
+    public const int WM_KEYUP = 0x0101;
+    public const int WM_SYSKEYDOWN = 0x0104;
+    public const int WM_SYSKEYUP = 0x0105;
+    public const int WM_LBUTTONDOWN = 0x0201;
+    public const int WM_LBUTTONUP = 0x0202;
+    public const int WM_RBUTTONDOWN = 0x0204;
+    public const int WM_RBUTTONUP = 0x0205;
+    public const int WM_MBUTTONDOWN = 0x0207;
+    public const int WM_MBUTTONUP = 0x0208;
+
     public const int SM_CXSCREEN = 0;
     public const int SM_CYSCREEN = 1;
     public const int SM_XVIRTUALSCREEN = 76;
@@ -30,6 +45,7 @@ internal static class Win32Interop
     private const int GWL_STYLE = -16;
     private const int GWL_EXSTYLE = -20;
     private const long WS_DISABLED = 0x08000000L;
+    private const long ES_PASSWORD = 0x0020L;
     private const long WS_CAPTION = 0x00C00000L;
     private const long WS_THICKFRAME = 0x00040000L;
     private const long WS_EX_TRANSPARENT = 0x00000020L;
@@ -133,6 +149,54 @@ internal static class Win32Interop
         public INPUTUNION u;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSLLHOOKSTRUCT
+    {
+        public POINT pt;
+        public uint mouseData;
+        public uint flags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KBDLLHOOKSTRUCT
+    {
+        public uint vkCode;
+        public uint scanCode;
+        public uint flags;
+        public uint time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public UIntPtr wParam;
+        public IntPtr lParam;
+        public uint time;
+        public POINT pt;
+        public uint lPrivate;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GUITHREADINFO
+    {
+        public uint cbSize;
+        public uint flags;
+        public IntPtr hwndActive;
+        public IntPtr hwndFocus;
+        public IntPtr hwndCapture;
+        public IntPtr hwndMenuOwner;
+        public IntPtr hwndMoveSize;
+        public IntPtr hwndCaret;
+        public RECT rcCaret;
+    }
+
+    public delegate IntPtr LowLevelHookProc(int nCode, IntPtr wParam, IntPtr lParam);
+
     private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -157,6 +221,9 @@ internal static class Win32Interop
     private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
     [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -164,6 +231,12 @@ internal static class Win32Interop
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
@@ -236,6 +309,59 @@ internal static class Win32Interop
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool AttachConsole(int dwProcessId);
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr GetModuleHandle(string? lpModuleName);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelHookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll")]
+    public static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool PostThreadMessage(uint idThread, uint Msg, UIntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
+
+    internal static bool IsPasswordEditWindow(string className, long style) =>
+        (style & ES_PASSWORD) != 0 &&
+        (string.Equals(className, "Edit", StringComparison.OrdinalIgnoreCase) ||
+         className.Contains("RichEdit", StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsFocusedWindowPasswordEdit()
+    {
+        var info = new GUITHREADINFO { cbSize = (uint)Marshal.SizeOf<GUITHREADINFO>() };
+        if (!GetGUIThreadInfo(0, ref info) || info.hwndFocus == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        var classNameBuilder = new StringBuilder(64);
+        if (GetClassName(info.hwndFocus, classNameBuilder, classNameBuilder.Capacity) <= 0)
+        {
+            return false;
+        }
+
+        long style = GetWindowLongAuto(info.hwndFocus, GWL_STYLE);
+        return IsPasswordEditWindow(classNameBuilder.ToString(), style);
+    }
 
     [DllImport("user32.dll")]
     public static extern int GetSystemMetrics(int nIndex);
@@ -335,6 +461,83 @@ internal static class Win32Interop
         EnumerateVisibleWindowsWithHwnd(excludeProcessId)
             .Select(w => (w.X, w.Y, w.Width, w.Height))
             .ToList();
+
+    public static bool TryGetWindowClientRect(IntPtr hwnd, out RECT screenRect)
+    {
+        screenRect = default;
+        if (hwnd == IntPtr.Zero || !GetClientRect(hwnd, out RECT client))
+        {
+            return false;
+        }
+
+        if (client.Right <= client.Left || client.Bottom <= client.Top)
+        {
+            return false;
+        }
+
+        var tl = new POINT { X = client.Left, Y = client.Top };
+        var br = new POINT { X = client.Right, Y = client.Bottom };
+        if (!ClientToScreen(hwnd, ref tl) || !ClientToScreen(hwnd, ref br))
+        {
+            return false;
+        }
+
+        screenRect = new RECT
+        {
+            Left = tl.X,
+            Top = tl.Y,
+            Right = br.X,
+            Bottom = br.Y
+        };
+        return screenRect.Right > screenRect.Left && screenRect.Bottom > screenRect.Top;
+    }
+
+    public static List<(int X, int Y, int Width, int Height)> EnumerateVisibleChildWindowRects(
+        IntPtr parentHwnd,
+        int minWidth = 48,
+        int minHeight = 36,
+        int maxCount = 64)
+    {
+        var results = new List<(int X, int Y, int Width, int Height)>();
+        if (parentHwnd == IntPtr.Zero || maxCount <= 0)
+        {
+            return results;
+        }
+
+        EnumChildWindows(parentHwnd, (child, _) =>
+        {
+            if (!IsWindowVisible(child))
+            {
+                return true;
+            }
+
+            long style = GetWindowLongAuto(child, GWL_STYLE);
+            if ((style & WS_DISABLED) != 0)
+            {
+                return true;
+            }
+
+            long exStyle = GetWindowLongAuto(child, GWL_EXSTYLE);
+            if ((exStyle & WS_EX_TRANSPARENT) != 0)
+            {
+                return true;
+            }
+
+            if (GetWindowRect(child, out RECT rect))
+            {
+                int w = rect.Right - rect.Left;
+                int h = rect.Bottom - rect.Top;
+                if (w >= minWidth && h >= minHeight)
+                {
+                    results.Add((rect.Left, rect.Top, w, h));
+                }
+            }
+
+            return results.Count < maxCount;
+        }, IntPtr.Zero);
+
+        return results;
+    }
 
     internal static bool ShouldIncludeWindowInSnap(
         string className,

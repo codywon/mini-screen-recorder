@@ -48,8 +48,8 @@ public partial class MainWindow : Wpf.Window
 
         _config = _configStore.Load();
         UpdateRegionButton();
-        UpdateFpsButton();
         UpdateAudioButton();
+        UpdateSettingsButtonVisual();
         UpdateTooltipsWithHotkeys();
 
         _clockTimer.Tick += (_, _) =>
@@ -89,12 +89,14 @@ public partial class MainWindow : Wpf.Window
         _tray.CloseAllPinsClicked += () => Dispatcher.BeginInvoke(CloseAllPinWindows);
         _tray.FpsSelected += fps => Dispatcher.BeginInvoke(() => SetFps(fps));
         _tray.AudioModeSelected += mode => Dispatcher.BeginInvoke(() => SetAudioMode(mode));
+        _tray.ShowMouseCursorToggled += () => Dispatcher.BeginInvoke(ToggleShowMouseCursor);
+        _tray.ShowMouseClicksToggled += () => Dispatcher.BeginInvoke(ToggleShowMouseClicks);
+        _tray.KeystrokeModeSelected += mode => Dispatcher.BeginInvoke(() => SetKeystrokeMode(mode));
         _tray.ConfigureHotkeysClicked += () => Dispatcher.BeginInvoke(OpenHotkeySettings);
         _tray.AutoStartToggled += () => Dispatcher.BeginInvoke(ToggleAutoStart);
         _tray.CloseBehaviorSelected += behavior => Dispatcher.BeginInvoke(() => SetCloseBehavior(behavior));
         _tray.ToggleUiClicked += () => Dispatcher.BeginInvoke(ToggleVisibility);
         _tray.OpenFolderClicked += () => Dispatcher.BeginInvoke(OpenOutputFolder);
-        _tray.CheckUpdateClicked += () => Dispatcher.BeginInvoke(async () => await CheckForUpdatesAsync(manual: true));
         _tray.AboutClicked += () => Dispatcher.BeginInvoke(OpenAboutWindow);
         _tray.ExitClicked += () => Dispatcher.BeginInvoke(RequestExit);
 
@@ -235,11 +237,18 @@ public partial class MainWindow : Wpf.Window
                 {
                     Win32Interop.SetCaptureExclusion(_hwnd, true);
                 }
+                var overlayOptions = new RecordingInputOverlayOptions(
+                    _config.ShowMouseCursor,
+                    _config.ShowMouseClicks,
+                    _config.KeystrokeMode,
+                    _config.RecordModifiers,
+                    _config.RecordVirtualKey);
                 RecordStartResult result = await _recorder.StartAsync(
                     _config.OutputDirectory,
                     _config.Fps,
                     _selectedRegion,
-                    _config.AudioMode);
+                    _config.AudioMode,
+                    overlayOptions);
 
                 if (result.Success)
                 {
@@ -283,10 +292,10 @@ public partial class MainWindow : Wpf.Window
 
         RegionButton.IsEnabled = !isRecording;
         RegionButton.Opacity = isRecording ? 0.5 : 1.0;
-        FpsButton.IsEnabled = !isRecording;
-        FpsButton.Opacity = isRecording ? 0.5 : 1.0;
         AudioButton.IsEnabled = !isRecording;
         AudioButton.Opacity = isRecording ? 0.5 : 1.0;
+        SettingsButton.IsEnabled = !isRecording;
+        SettingsButton.Opacity = isRecording ? 0.5 : 1.0;
 
         if (isRecording)
         {
@@ -349,12 +358,33 @@ public partial class MainWindow : Wpf.Window
             shotKey,
             _pinWindows.Count,
             AutoStartService.IsEnabled(),
-            _config.CloseBehavior);
+            _config.CloseBehavior,
+            _config.ShowMouseCursor,
+            _config.ShowMouseClicks,
+            _config.KeystrokeMode);
     }
 
-    private void UpdateFpsButton()
+    private void UpdateSettingsButtonVisual()
     {
-        FpsButton.Content = $"{_config.Fps}fps";
+        bool overlayActive = _config.ShowMouseClicks || _config.KeystrokeMode != KeystrokeDisplayMode.Off;
+        if (overlayActive)
+        {
+            SettingsButton.Foreground = new Media.SolidColorBrush(Media.Color.FromRgb(56, 189, 248));
+            SettingsButton.BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(14, 165, 233));
+        }
+        else
+        {
+            SettingsButton.Foreground = new Media.SolidColorBrush(Media.Color.FromRgb(148, 163, 184));
+            SettingsButton.BorderBrush = new Media.SolidColorBrush(Media.Color.FromRgb(51, 65, 85));
+        }
+
+        string keyLabel = _config.KeystrokeMode switch
+        {
+            KeystrokeDisplayMode.ShortcutsOnly => "仅快捷键",
+            KeystrokeDisplayMode.AllKeys => "全部按键",
+            _ => "关"
+        };
+        SettingsButton.ToolTip = $"设置（{_config.Fps} FPS · 鼠标点击:{(_config.ShowMouseClicks ? "开" : "关")} · 键盘:{keyLabel}）";
     }
 
     private void UpdateAudioButton()
@@ -405,9 +435,58 @@ public partial class MainWindow : Wpf.Window
 
         _config.Fps = fps;
         _configStore.Save(_config);
-        UpdateFpsButton();
+        UpdateSettingsButtonVisual();
         SyncTrayState();
         ShowBanner($"已切换帧率为 {fps} FPS", isError: false);
+    }
+
+    private void ToggleShowMouseCursor()
+    {
+        if (_recorder.IsRecording || _isBusy) return;
+
+        _config.ShowMouseCursor = !_config.ShowMouseCursor;
+        _configStore.Save(_config);
+        UpdateSettingsButtonVisual();
+        SyncTrayState();
+        if (IsVisible)
+        {
+            ShowBanner(_config.ShowMouseCursor ? "已开启录屏鼠标光标" : "已关闭录屏鼠标光标", isError: false);
+        }
+    }
+
+    private void ToggleShowMouseClicks()
+    {
+        if (_recorder.IsRecording || _isBusy) return;
+
+        _config.ShowMouseClicks = !_config.ShowMouseClicks;
+        _configStore.Save(_config);
+        UpdateSettingsButtonVisual();
+        SyncTrayState();
+        if (IsVisible)
+        {
+            ShowBanner(_config.ShowMouseClicks ? "✓ 已开启鼠标高亮与点击波纹" : "已关闭鼠标高亮与点击波纹", isError: false);
+        }
+    }
+
+    private void SetKeystrokeMode(KeystrokeDisplayMode mode)
+    {
+        if (_recorder.IsRecording || _isBusy) return;
+
+        _config.KeystrokeMode = mode;
+        _configStore.Save(_config);
+        UpdateSettingsButtonVisual();
+        SyncTrayState();
+
+        if (IsVisible)
+        {
+            string label = mode switch
+            {
+                KeystrokeDisplayMode.ShortcutsOnly => "仅快捷键与功能键",
+                KeystrokeDisplayMode.AllKeys => "全部按键（密码框自动遮蔽）",
+                _ => "已关闭"
+            };
+            ShowBanner($"键盘输入显示：{label}", isError: false);
+        }
     }
 
     private void SetAudioMode(AudioCaptureMode mode)
@@ -462,10 +541,10 @@ public partial class MainWindow : Wpf.Window
             Hide();
         }
 
-        List<(int X, int Y, int Width, int Height)> windowRects =
-            Win32Interop.EnumerateVisibleWindowRects(Environment.ProcessId);
+        List<(IntPtr Hwnd, int X, int Y, int Width, int Height)> topWindows =
+            Win32Interop.EnumerateVisibleWindowsWithHwnd(Environment.ProcessId);
 
-        var overlay = new RegionOverlayWindow(windowRects);
+        var overlay = new RegionOverlayWindow(topWindows);
         bool? dialogResult = overlay.ShowDialog();
 
         if (wasVisible)
@@ -534,7 +613,7 @@ public partial class MainWindow : Wpf.Window
         if (_recorder.IsRecording || _isBusy)
         {
             Show();
-            ShowBanner("请先停止录制再修改快捷键", isError: true);
+            ShowBanner("请先停止录制再修改设置", isError: true);
             return;
         }
 
@@ -544,6 +623,10 @@ public partial class MainWindow : Wpf.Window
         try
         {
             var dlg = new HotkeySettingsWindow(
+                _config.Fps,
+                _config.ShowMouseCursor,
+                _config.ShowMouseClicks,
+                _config.KeystrokeMode,
                 _config.RecordModifiers,
                 _config.RecordVirtualKey,
                 _config.ToggleUiModifiers,
@@ -554,6 +637,10 @@ public partial class MainWindow : Wpf.Window
 
             if (dlg.ShowDialog() == true)
             {
+                _config.Fps = dlg.SelectedFps;
+                _config.ShowMouseCursor = dlg.ShowMouseCursor;
+                _config.ShowMouseClicks = dlg.ShowMouseClicks;
+                _config.KeystrokeMode = dlg.KeystrokeMode;
                 _config.RecordModifiers = dlg.RecordModifiers;
                 _config.RecordVirtualKey = dlg.RecordVirtualKey;
                 _config.ToggleUiModifiers = dlg.ToggleUiModifiers;
@@ -563,13 +650,12 @@ public partial class MainWindow : Wpf.Window
                 _configStore.Save(_config);
 
                 UpdateTooltipsWithHotkeys();
+                UpdateSettingsButtonVisual();
                 SyncTrayState();
 
                 if (IsVisible)
                 {
-                    ShowBanner(
-                        $"✓ 快捷键已更新（截图 {HotkeyFormatter.Format(_config.ScreenshotModifiers, _config.ScreenshotVirtualKey)} · 录制 {HotkeyFormatter.Format(_config.RecordModifiers, _config.RecordVirtualKey)}）",
-                        isError: false);
+                    ShowBanner("✓ 设置已保存", isError: false);
                 }
             }
         }
@@ -581,6 +667,16 @@ public partial class MainWindow : Wpf.Window
 
     private string? TryApplyHotkeys(uint recMods, uint recVk, uint uiMods, uint uiVk, uint shotMods, uint shotVk)
     {
+        if (recMods == _config.RecordModifiers &&
+            recVk == _config.RecordVirtualKey &&
+            uiMods == _config.ToggleUiModifiers &&
+            uiVk == _config.ToggleUiVirtualKey &&
+            shotMods == _config.ScreenshotModifiers &&
+            shotVk == _config.ScreenshotVirtualKey)
+        {
+            return null;
+        }
+
         if (_hwnd == IntPtr.Zero) return "窗口尚未就绪";
 
         uint oldRecMods = _config.RecordModifiers;
@@ -882,11 +978,9 @@ public partial class MainWindow : Wpf.Window
         ClearRegion();
     }
 
-    private void FpsButton_Click(object sender, Wpf.RoutedEventArgs e)
+    private void SettingsButton_Click(object sender, Wpf.RoutedEventArgs e)
     {
-        int idx = Array.IndexOf(AppConfig.SupportedFps, _config.Fps);
-        int next = AppConfig.SupportedFps[(idx + 1) % AppConfig.SupportedFps.Length];
-        SetFps(next);
+        OpenHotkeySettings();
     }
 
     private void AudioButton_Click(object sender, Wpf.RoutedEventArgs e)
@@ -955,7 +1049,7 @@ public partial class MainWindow : Wpf.Window
         timer.Tick += async (_, _) =>
         {
             timer.Stop();
-            await CheckForUpdatesAsync(manual: false);
+            await CheckForUpdatesAsync();
         };
         timer.Start();
     }
@@ -971,65 +1065,34 @@ public partial class MainWindow : Wpf.Window
         return result;
     }
 
-    private async Task CheckForUpdatesAsync(bool manual)
+    private async Task CheckForUpdatesAsync()
     {
         if (_isCheckingUpdates) return;
         _isCheckingUpdates = true;
 
         try
         {
-            if (manual && IsVisible)
-            {
-                ShowBanner("正在检查更新...", isError: false, persistent: true);
-            }
-
             UpdateCheckResult result = await RunUpdateCheckAndRecordAsync();
 
             if (result.Status == UpdateCheckStatus.UpdateAvailable && result.Release is not null)
             {
                 string remoteVer = UpdateService.FormatVersion(result.Release.Version);
-                if (!manual && string.Equals(_config.SkippedUpdateVersion, remoteVer, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(_config.SkippedUpdateVersion, remoteVer, StringComparison.OrdinalIgnoreCase))
                 {
                     return;
                 }
 
-                if (!manual && (_isCapturingScreenshot || _recorder.IsRecording))
+                if (_isCapturingScreenshot || _recorder.IsRecording)
                 {
                     return;
                 }
 
                 ShowUpdateWindow(result.Release);
-                return;
-            }
-
-            if (!manual) return;
-
-            if (!IsVisible)
-            {
-                Show();
-                Activate();
-            }
-
-            if (result.Status == UpdateCheckStatus.UpToDate)
-            {
-                ShowBanner($"✓ 当前 v{UpdateService.FormatVersion(result.CurrentVersion)} 已是最新版本", isError: false);
-            }
-            else
-            {
-                ShowBanner(result.ErrorMessage ?? "检查更新失败，请稍后重试", isError: true);
             }
         }
-        catch (Exception ex)
+        catch
         {
-            if (manual)
-            {
-                if (!IsVisible)
-                {
-                    Show();
-                    Activate();
-                }
-                ShowBanner($"检查更新失败：{ex.Message}", isError: true);
-            }
+            // Background startup update check fails silently.
         }
         finally
         {

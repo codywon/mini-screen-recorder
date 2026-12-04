@@ -197,20 +197,20 @@
                         MouseRightButtonUp="RegionButton_MouseRightButtonUp"
                         Margin="0,0,4,0" />
 
-                <!-- 帧率切换徽章 -->
-                <Button x:Name="FpsButton"
-                        Style="{StaticResource CompactPillBtnStyle}"
-                        Content="60fps"
-                        ToolTip="点击切换帧率 (15 / 24 / 30 / 60 FPS)"
-                        Click="FpsButton_Click"
-                        Margin="0,0,4,0" />
-
                 <!-- 录音模式图标按钮 -->
                 <Button x:Name="AudioButton"
                         Style="{StaticResource CompactPillBtnStyle}"
                         Content="🎧"
                         MinWidth="26"
                         Click="AudioButton_Click"
+                        Margin="0,0,4,0" />
+
+                <!-- 设置（帧率 / 键鼠操作显示 / 快捷键） -->
+                <Button x:Name="SettingsButton"
+                        Style="{StaticResource CompactPillBtnStyle}"
+                        Content="⚙"
+                        MinWidth="26"
+                        Click="SettingsButton_Click"
                         Margin="0,0,4,0" />
 
                 <!-- 分隔线 -->

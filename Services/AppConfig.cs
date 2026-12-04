@@ -12,6 +12,26 @@ internal enum CloseButtonBehavior
     Exit = 2
 }
 
+internal enum KeystrokeDisplayMode
+{
+    Off = 0,
+    ShortcutsOnly = 1,
+    AllKeys = 2
+}
+
+internal sealed record RecordingInputOverlayOptions(
+    bool ShowMouseCursor = true,
+    bool ShowMouseClicks = false,
+    KeystrokeDisplayMode KeystrokeMode = KeystrokeDisplayMode.Off,
+    uint StopRecordModifiers = 0,
+    uint StopRecordVirtualKey = 0)
+{
+    public static RecordingInputOverlayOptions Default { get; } = new();
+    public bool NeedsMouseHook => ShowMouseClicks;
+    public bool NeedsKeyboardHook => KeystrokeMode != KeystrokeDisplayMode.Off;
+    public bool NeedsAnyOverlay => ShowMouseClicks || NeedsKeyboardHook;
+}
+
 internal sealed class AppConfig
 {
     public static readonly int[] SupportedFps = [15, 24, 30, 60];
@@ -30,6 +50,9 @@ internal sealed class AppConfig
     public int Fps { get; set; } = 60;
     public AudioCaptureMode AudioMode { get; set; } = AudioCaptureMode.Both;
     public CloseButtonBehavior CloseBehavior { get; set; } = CloseButtonBehavior.Ask;
+    public bool ShowMouseCursor { get; set; } = true;
+    public bool ShowMouseClicks { get; set; } = false;
+    public KeystrokeDisplayMode KeystrokeMode { get; set; } = KeystrokeDisplayMode.Off;
     public bool AutoCheckUpdates { get; set; } = true;
     public string? SkippedUpdateVersion { get; set; }
     public DateTime LastUpdateCheckUtc { get; set; } = DateTime.MinValue;
@@ -109,6 +132,10 @@ internal sealed class ConfigStore
             if (!Enum.IsDefined(loaded.CloseBehavior))
             {
                 loaded.CloseBehavior = CloseButtonBehavior.Ask;
+            }
+            if (!Enum.IsDefined(loaded.KeystrokeMode))
+            {
+                loaded.KeystrokeMode = KeystrokeDisplayMode.Off;
             }
             if (loaded.RecordVirtualKey == 0)
             {

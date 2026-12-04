@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using MiniRec.Native;
 using Wpf = System.Windows;
 using Automation = System.Windows.Automation;
 
@@ -7,9 +8,9 @@ namespace MiniRec.Services;
 
 internal sealed class UiElementDetector : IDisposable
 {
-    private const int MaxDepth = 4;
+    private const int MaxDepth = 6;
     private const int MaxElementsPerWindow = 140;
-    private const int PerWindowTimeoutMs = 100;
+    private const int PerWindowTimeoutMs = 140;
     private const int MinElementWidth = 48;
     private const int MinElementHeight = 36;
     private const int MinElementArea = 2800;
@@ -19,7 +20,12 @@ internal sealed class UiElementDetector : IDisposable
     private readonly IReadOnlyList<(IntPtr Hwnd, int X, int Y, int Width, int Height)> _topWindows;
     private readonly (int Vx, int Vy, int Vw, int Vh) _virtualBounds;
     private readonly int _excludeProcessId;
+    private readonly int _minElementWidth;
+    private readonly int _minElementHeight;
+    private readonly long _minElementArea;
+    private readonly bool _includeLeafControls;
 
+    private readonly ConcurrentDictionary<IntPtr, List<CaptureRegion>> _win32Cache = new();
     private readonly ConcurrentDictionary<IntPtr, List<CaptureRegion>> _childCache = new();
     private readonly ConcurrentDictionary<IntPtr, byte> _queuedHwnds = new();
     private readonly object _probeLock = new();
@@ -30,11 +36,18 @@ internal sealed class UiElementDetector : IDisposable
     public UiElementDetector(
         IReadOnlyList<(IntPtr Hwnd, int X, int Y, int Width, int Height)> topWindows,
         (int Vx, int Vy, int Vw, int Vh) virtualBounds,
-        int excludeProcessId)
+        int excludeProcessId,
+        int minElementWidth = MinElementWidth,
+        int minElementHeight = MinElementHeight,
+        bool includeLeafControls = true)
     {
         _topWindows = topWindows;
         _virtualBounds = virtualBounds;
         _excludeProcessId = excludeProcessId;
+        _minElementWidth = Math.Max(MinElementWidth, minElementWidth);
+        _minElementHeight = Math.Max(MinElementHeight, minElementHeight);
+        _minElementArea = Math.Max(MinElementArea, (long)_minElementWidth * _minElementHeight);
+        _includeLeafControls = includeLeafControls;
     }
 
     public (IntPtr Hwnd, CaptureRegion Region)? FindTopWindowAt(int physX, int physY)
@@ -104,6 +117,15 @@ internal sealed class UiElementDetector : IDisposable
 
         (IntPtr hwnd, CaptureRegion topRegion) = topHit.Value;
 
+        foreach (CaptureRegion rect in GetOrComputeWin32Regions(hwnd, topRegion))
+        {
+            if (physX >= rect.X && physX < rect.X + rect.Width &&
+                physY >= rect.Y && physY < rect.Y + rect.Height)
+            {
+                results.Add(rect);
+            }
+        }
+
         if (_childCache.TryGetValue(hwnd, out List<CaptureRegion>? cachedChildren))
         {
             foreach (CaptureRegion rect in cachedChildren)
@@ -120,12 +142,64 @@ internal sealed class UiElementDetector : IDisposable
             ScheduleWindowProbe(hwnd, topRegion, onCacheReady);
         }
 
+        if (results.Count > 1)
+        {
+            results = SortAndDeduplicate(results);
+        }
+
         if (results.Count == 0 || !AreNearlyEqual(results[^1], topRegion))
         {
             results.Add(topRegion);
         }
 
         return results;
+    }
+
+    private List<CaptureRegion> GetOrComputeWin32Regions(IntPtr hwnd, CaptureRegion topRegion)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return [];
+        }
+
+        return _win32Cache.GetOrAdd(hwnd, h =>
+        {
+            var collected = new List<CaptureRegion>();
+
+            if (Win32Interop.TryGetWindowClientRect(h, out Win32Interop.RECT clientRect) &&
+                TryBuildClientContentRegion(
+                    topRegion,
+                    clientRect.Left,
+                    clientRect.Top,
+                    clientRect.Right,
+                    clientRect.Bottom,
+                    out CaptureRegion clientRegion))
+            {
+                collected.Add(clientRegion);
+            }
+
+            int topRight = topRegion.X + topRegion.Width;
+            int topBottom = topRegion.Y + topRegion.Height;
+            foreach (var (cx, cy, cw, ch) in Win32Interop.EnumerateVisibleChildWindowRects(h, _minElementWidth, _minElementHeight))
+            {
+                int x1 = Math.Max(topRegion.X, cx);
+                int y1 = Math.Max(topRegion.Y, cy);
+                int x2 = Math.Min(topRight, cx + cw);
+                int y2 = Math.Min(topBottom, cy + ch);
+                int w = x2 - x1;
+                int h2 = y2 - y1;
+                if (w >= _minElementWidth && h2 >= _minElementHeight && (long)w * h2 >= _minElementArea)
+                {
+                    var childRegion = new CaptureRegion(x1, y1, w, h2);
+                    if (!AreNearlyEqual(childRegion, topRegion))
+                    {
+                        collected.Add(childRegion);
+                    }
+                }
+            }
+
+            return SortAndDeduplicate(collected);
+        });
     }
 
     private void ScheduleWindowProbe(IntPtr hwnd, CaptureRegion topRegion, Action onCacheReady)
@@ -243,7 +317,23 @@ internal sealed class UiElementDetector : IDisposable
 
                         int w = x2 - x1;
                         int h = y2 - y1;
-                        if (ShouldAcceptElement(info.ControlType, w, h))
+                        if (info.ControlType == Automation.ControlType.TitleBar)
+                        {
+                            if (TryBuildTitleBarExcludedRegion(topRegion, x1, y1, x2, y2, out CaptureRegion bodyRegion))
+                            {
+                                collected.Add(bodyRegion);
+                            }
+                            continue;
+                        }
+
+                        if (ShouldAcceptElement(
+                            info.ControlType,
+                            w,
+                            h,
+                            _minElementWidth,
+                            _minElementHeight,
+                            _minElementArea,
+                            _includeLeafControls))
                         {
                             var candidate = new CaptureRegion(x1, y1, w, h);
                             if (!AreNearlyEqual(candidate, topRegion))
@@ -286,7 +376,11 @@ internal sealed class UiElementDetector : IDisposable
             }
         }
 
-        // Sort smallest area first and deduplicate identical/nearly identical bounds.
+        return SortAndDeduplicate(collected);
+    }
+
+    internal static List<CaptureRegion> SortAndDeduplicate(List<CaptureRegion> collected)
+    {
         collected.Sort((a, b) => ((long)a.Width * a.Height).CompareTo((long)b.Width * b.Height));
 
         var deduped = new List<CaptureRegion>(collected.Count);
@@ -310,10 +404,105 @@ internal sealed class UiElementDetector : IDisposable
         return deduped;
     }
 
-    internal static bool ShouldAcceptElement(Automation.ControlType? controlType, int width, int height)
+    internal static bool TryBuildClientContentRegion(
+        CaptureRegion topRegion,
+        int clientLeft,
+        int clientTop,
+        int clientRight,
+        int clientBottom,
+        out CaptureRegion contentRegion)
     {
-        if (width < MinElementWidth || height < MinElementHeight) return false;
-        if ((long)width * height < MinElementArea) return false;
+        contentRegion = default!;
+        int topRight = topRegion.X + topRegion.Width;
+        int topBottom = topRegion.Y + topRegion.Height;
+        int x1 = Math.Max(topRegion.X, clientLeft);
+        int y1 = Math.Max(topRegion.Y, clientTop);
+        int x2 = Math.Min(topRight, clientRight);
+        int y2 = Math.Min(topBottom, clientBottom);
+
+        int w = x2 - x1;
+        int h = y2 - y1;
+        int topInset = y1 - topRegion.Y;
+
+        if (topInset < 12 ||
+            w < MinElementWidth ||
+            h < MinElementHeight ||
+            (long)w * h < MinElementArea ||
+            w < topRegion.Width / 2)
+        {
+            return false;
+        }
+
+        var candidate = new CaptureRegion(x1, y1, w, h);
+        if (AreNearlyEqual(candidate, topRegion))
+        {
+            return false;
+        }
+
+        contentRegion = candidate;
+        return true;
+    }
+
+    internal static bool TryBuildTitleBarExcludedRegion(
+        CaptureRegion topRegion,
+        int titleBarLeft,
+        int titleBarTop,
+        int titleBarRight,
+        int titleBarBottom,
+        out CaptureRegion contentRegion)
+    {
+        contentRegion = default!;
+        int topRight = topRegion.X + topRegion.Width;
+        int topBottom = topRegion.Y + topRegion.Height;
+
+        int tbLeft = Math.Max(topRegion.X, titleBarLeft);
+        int tbTop = Math.Max(topRegion.Y, titleBarTop);
+        int tbRight = Math.Min(topRight, titleBarRight);
+        int tbBottom = Math.Min(topBottom, titleBarBottom);
+
+        int tbW = tbRight - tbLeft;
+        int tbH = tbBottom - tbTop;
+        int topOffset = tbTop - topRegion.Y;
+        int cutDepth = tbBottom - topRegion.Y;
+
+        if (tbW <= 0 || tbH <= 0 ||
+            topOffset > 12 ||
+            tbH < 18 || tbH > 96 ||
+            cutDepth < 18 || cutDepth > Math.Min(110, topRegion.Height / 3) ||
+            tbW < topRegion.Width * 0.6)
+        {
+            return false;
+        }
+
+        int bodyH = topBottom - tbBottom;
+        if (topRegion.Width < MinElementWidth ||
+            bodyH < MinElementHeight ||
+            (long)topRegion.Width * bodyH < MinElementArea)
+        {
+            return false;
+        }
+
+        var candidate = new CaptureRegion(topRegion.X, tbBottom, topRegion.Width, bodyH);
+        if (AreNearlyEqual(candidate, topRegion))
+        {
+            return false;
+        }
+
+        contentRegion = candidate;
+        return true;
+    }
+
+    internal static bool ShouldAcceptElement(
+        Automation.ControlType? controlType,
+        int width,
+        int height,
+        int minWidth,
+        int minHeight,
+        long minArea,
+        bool includeLeafControls)
+    {
+        if (width < minWidth || height < minHeight) return false;
+        if ((long)width * height < minArea) return false;
 
         // 跳过滚动条、滑块、分隔符等纯装饰/细碎控件
         if (controlType == Automation.ControlType.ScrollBar ||
@@ -346,7 +535,7 @@ internal sealed class UiElementDetector : IDisposable
         }
 
         // 叶子控件（图片、大卡片、大按钮、大输入框等）仅在尺寸足够大时才收录，彻底避免划过小按钮乱跳
-        return width >= MinLeafWidth && height >= MinLeafHeight;
+        return includeLeafControls && width >= MinLeafWidth && height >= MinLeafHeight;
     }
 
     private static bool AreNearlyEqual(CaptureRegion a, CaptureRegion b) =>

@@ -1,5 +1,6 @@
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using MiniRec.Native;
 using MiniRec.Services;
 using Wpf = System.Windows;
@@ -21,16 +22,23 @@ public partial class RegionOverlayWindow : Wpf.Window
     private const int MinSelectionPixels = 32;
     private const int DragThresholdPixels = 5;
     private const double HandleSizeDip = 8.0;
+    private const string DefaultHoverHint = "点击锁定窗口或拖动框选 · 滚轮切整窗 · Esc 取消 · 右键恢复全屏";
 
-    private readonly IReadOnlyList<(int X, int Y, int Width, int Height)> _windowRects;
+    private readonly UiElementDetector _detector;
     private readonly Shapes.Rectangle[] _handles;
+    private readonly DispatcherTimer _subRegionStabilizeTimer = new() { Interval = TimeSpan.FromMilliseconds(45) };
 
     private OverlayPhase _phase = OverlayPhase.Hovering;
     private bool _hasSource;
     private (int Vx, int Vy, int Vw, int Vh) _virtualBounds;
 
     private Win32Interop.POINT _dragStartPhys;
+    private Win32Interop.POINT _lastCursorPhys;
+    private List<CaptureRegion> _hoverCandidates = [];
+    private int _candidateIndex;
     private CaptureRegion? _hoverCandidate;
+    private IntPtr _lastHoverTopHwnd = IntPtr.Zero;
+    private CaptureRegion? _pendingSubRegion;
     private CaptureRegion? _lastRenderedRegion;
     private bool _lastRenderedShowChrome;
     private CaptureRegion _editRect = new(0, 0, 0, 0);
@@ -42,11 +50,29 @@ public partial class RegionOverlayWindow : Wpf.Window
     internal bool ClearedToFullScreen { get; private set; }
     internal bool StartRecordingImmediately { get; private set; }
 
-    public RegionOverlayWindow(IReadOnlyList<(int X, int Y, int Width, int Height)>? windowRects = null)
+    public RegionOverlayWindow(IReadOnlyList<(IntPtr Hwnd, int X, int Y, int Width, int Height)>? topWindows = null)
     {
         InitializeComponent();
-        _windowRects = windowRects ?? [];
+        _virtualBounds = Win32Interop.GetVirtualScreenBounds();
+        _detector = new UiElementDetector(
+            topWindows ?? [],
+            _virtualBounds,
+            Environment.ProcessId,
+            minElementWidth: 200,
+            minElementHeight: 150,
+            includeLeafControls: false);
         _handles = [HandleTL, HandleT, HandleTR, HandleR, HandleBR, HandleB, HandleBL, HandleL];
+
+        _subRegionStabilizeTimer.Tick += (_, _) =>
+        {
+            _subRegionStabilizeTimer.Stop();
+            if (_phase == OverlayPhase.Hovering && _pendingSubRegion is { } target)
+            {
+                _pendingSubRegion = null;
+                _hoverCandidate = target;
+                RenderRegion(target, showHandlesAndToolbar: false);
+            }
+        };
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -74,6 +100,7 @@ public partial class RegionOverlayWindow : Wpf.Window
             _virtualBounds = Win32Interop.GetVirtualScreenBounds();
         }
 
+        _detector.PrewarmTopWindows(3);
         UpdateOverlayGeometry(null);
         PositionHintPill();
         Activate();
@@ -81,8 +108,16 @@ public partial class RegionOverlayWindow : Wpf.Window
 
         if (Win32Interop.GetCursorPos(out Win32Interop.POINT pt))
         {
-            UpdateHoverAtCursor(pt);
+            _lastCursorPhys = pt;
+            UpdateHoverAtCursor(pt, resetCandidateIndex: true);
         }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _subRegionStabilizeTimer.Stop();
+        _detector.Dispose();
+        base.OnClosed(e);
     }
 
     private void PositionHintPill()
@@ -144,6 +179,26 @@ public partial class RegionOverlayWindow : Wpf.Window
         RenderRegion(_editRect, showHandlesAndToolbar: true);
     }
 
+    private void Window_PreviewMouseWheel(object sender, Input.MouseWheelEventArgs e)
+    {
+        if (_phase != OverlayPhase.Hovering || _hoverCandidates.Count <= 1) return;
+
+        e.Handled = true;
+        if (e.Delta > 0)
+        {
+            _candidateIndex = Math.Min(_hoverCandidates.Count - 1, _candidateIndex + 1);
+        }
+        else if (e.Delta < 0)
+        {
+            _candidateIndex = Math.Max(0, _candidateIndex - 1);
+        }
+
+        _pendingSubRegion = null;
+        _subRegionStabilizeTimer.Stop();
+        _hoverCandidate = _hoverCandidates[_candidateIndex];
+        RenderRegion(_hoverCandidate, showHandlesAndToolbar: false);
+    }
+
     private void Window_MouseLeftButtonDown(object sender, Input.MouseButtonEventArgs e)
     {
         if (IsFromActionToolbar(e.OriginalSource as Wpf.DependencyObject))
@@ -152,9 +207,12 @@ public partial class RegionOverlayWindow : Wpf.Window
         }
 
         if (!Win32Interop.GetCursorPos(out Win32Interop.POINT pt)) return;
+        _lastCursorPhys = pt;
 
         if (_phase == OverlayPhase.Hovering)
         {
+            _pendingSubRegion = null;
+            _subRegionStabilizeTimer.Stop();
             _dragStartPhys = pt;
             _phase = OverlayPhase.Drawing;
             CaptureMouse();
@@ -186,11 +244,12 @@ public partial class RegionOverlayWindow : Wpf.Window
     private void Window_MouseMove(object sender, Input.MouseEventArgs e)
     {
         if (!Win32Interop.GetCursorPos(out Win32Interop.POINT pt)) return;
+        _lastCursorPhys = pt;
 
         if (_phase == OverlayPhase.Hovering)
         {
             Cursor = Input.Cursors.Cross;
-            UpdateHoverAtCursor(pt);
+            UpdateHoverAtCursor(pt, resetCandidateIndex: true);
             return;
         }
 
@@ -306,7 +365,7 @@ public partial class RegionOverlayWindow : Wpf.Window
         if (_phase == OverlayPhase.Drawing)
         {
             if (IsMouseCaptured) ReleaseMouseCapture();
-            EnterHovering("点击锁定窗口或拖动框选 · Esc 取消 · 右键恢复全屏");
+            EnterHovering(DefaultHoverHint);
             return;
         }
 
@@ -322,7 +381,7 @@ public partial class RegionOverlayWindow : Wpf.Window
                 return;
             }
 
-            EnterHovering("点击锁定窗口或拖动框选 · Esc 取消 · 右键恢复全屏");
+            EnterHovering(DefaultHoverHint);
             return;
         }
 
@@ -338,7 +397,7 @@ public partial class RegionOverlayWindow : Wpf.Window
         ConfirmSelection(startRecording: false);
 
     private void ReselectButton_Click(object sender, Wpf.RoutedEventArgs e) =>
-        EnterHovering("点击锁定窗口或拖动框选 · Esc 取消 · 右键恢复全屏");
+        EnterHovering(DefaultHoverHint);
 
     private void CancelButton_Click(object sender, Wpf.RoutedEventArgs e)
     {
@@ -362,6 +421,11 @@ public partial class RegionOverlayWindow : Wpf.Window
         _isEditingDrag = false;
         _activeHitZone = RegionHitZone.None;
         _hoverCandidate = null;
+        _hoverCandidates = [];
+        _candidateIndex = 0;
+        _lastHoverTopHwnd = IntPtr.Zero;
+        _pendingSubRegion = null;
+        _subRegionStabilizeTimer.Stop();
         _lastRenderedRegion = null;
 
         Cursor = Input.Cursors.Cross;
@@ -377,12 +441,15 @@ public partial class RegionOverlayWindow : Wpf.Window
 
         if (Win32Interop.GetCursorPos(out Win32Interop.POINT pt))
         {
-            UpdateHoverAtCursor(pt);
+            _lastCursorPhys = pt;
+            UpdateHoverAtCursor(pt, resetCandidateIndex: true);
         }
     }
 
     private void EnterEditing(CaptureRegion rect)
     {
+        _subRegionStabilizeTimer.Stop();
+        _pendingSubRegion = null;
         _phase = OverlayPhase.Editing;
         _isEditingDrag = false;
         _activeHitZone = RegionHitZone.None;
@@ -398,30 +465,62 @@ public partial class RegionOverlayWindow : Wpf.Window
         }
     }
 
-    private void UpdateHoverAtCursor(Win32Interop.POINT pt)
+    private void UpdateHoverAtCursor(Win32Interop.POINT pt, bool resetCandidateIndex)
     {
-        CaptureRegion? hitWindow = null;
-        foreach (var (x, y, w, h) in _windowRects)
+        IntPtr currentTopHwnd = _detector.FindTopWindowAt(pt.X, pt.Y)?.Hwnd ?? IntPtr.Zero;
+        bool switchedTopWindow = currentTopHwnd != _lastHoverTopHwnd;
+        _lastHoverTopHwnd = currentTopHwnd;
+
+        _hoverCandidates = _detector.GetCandidateRegionsAt(pt.X, pt.Y, () =>
         {
-            if (pt.X >= x && pt.X < x + w && pt.Y >= y && pt.Y < y + h)
+            Dispatcher.BeginInvoke(() =>
             {
-                hitWindow = new CaptureRegion(x, y, w, h);
-                break;
+                if (_phase == OverlayPhase.Hovering && IsLoaded)
+                {
+                    UpdateHoverAtCursor(_lastCursorPhys, resetCandidateIndex: true);
+                }
+            });
+        });
+
+        if (_hoverCandidates.Count == 0)
+        {
+            _hoverCandidate = null;
+            _pendingSubRegion = null;
+            _subRegionStabilizeTimer.Stop();
+            if (_lastRenderedRegion is not null)
+            {
+                _lastRenderedRegion = null;
+                SelectionBorder.Visibility = Wpf.Visibility.Collapsed;
+                SizeBadge.Visibility = Wpf.Visibility.Collapsed;
+                UpdateOverlayGeometry(null);
             }
+            return;
         }
 
-        _hoverCandidate = hitWindow;
-        if (hitWindow is not null)
+        _candidateIndex = resetCandidateIndex
+            ? 0
+            : Math.Clamp(_candidateIndex, 0, _hoverCandidates.Count - 1);
+
+        CaptureRegion nextCandidate = _hoverCandidates[_candidateIndex];
+
+        if (!switchedTopWindow &&
+            resetCandidateIndex &&
+            _hoverCandidate is not null &&
+            _hoverCandidate != nextCandidate)
         {
-            RenderRegion(hitWindow, showHandlesAndToolbar: false);
+            if (_pendingSubRegion != nextCandidate)
+            {
+                _pendingSubRegion = nextCandidate;
+                _subRegionStabilizeTimer.Stop();
+                _subRegionStabilizeTimer.Start();
+            }
+            return;
         }
-        else if (_lastRenderedRegion is not null)
-        {
-            _lastRenderedRegion = null;
-            SelectionBorder.Visibility = Wpf.Visibility.Collapsed;
-            SizeBadge.Visibility = Wpf.Visibility.Collapsed;
-            UpdateOverlayGeometry(null);
-        }
+
+        _pendingSubRegion = null;
+        _subRegionStabilizeTimer.Stop();
+        _hoverCandidate = nextCandidate;
+        RenderRegion(_hoverCandidate, showHandlesAndToolbar: false);
     }
 
     private void RenderRegion(CaptureRegion region, bool showHandlesAndToolbar)

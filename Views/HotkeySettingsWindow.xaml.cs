@@ -21,6 +21,10 @@ public partial class HotkeySettingsWindow : Wpf.Window
 
     private CaptureTarget _capturing = CaptureTarget.None;
 
+    internal int SelectedFps { get; private set; }
+    internal bool ShowMouseCursor { get; private set; }
+    internal bool ShowMouseClicks { get; private set; }
+    internal KeystrokeDisplayMode KeystrokeMode { get; private set; }
     internal uint RecordModifiers { get; private set; }
     internal uint RecordVirtualKey { get; private set; }
     internal uint ToggleUiModifiers { get; private set; }
@@ -28,7 +32,11 @@ public partial class HotkeySettingsWindow : Wpf.Window
     internal uint ScreenshotModifiers { get; private set; }
     internal uint ScreenshotVirtualKey { get; private set; }
 
-    public HotkeySettingsWindow(
+    internal HotkeySettingsWindow(
+        int fps,
+        bool showMouseCursor,
+        bool showMouseClicks,
+        KeystrokeDisplayMode keystrokeMode,
         uint recordModifiers,
         uint recordVirtualKey,
         uint toggleUiModifiers,
@@ -39,6 +47,10 @@ public partial class HotkeySettingsWindow : Wpf.Window
     {
         InitializeComponent();
 
+        SelectedFps = AppConfig.SupportedFps.Contains(fps) ? fps : 60;
+        ShowMouseCursor = showMouseCursor;
+        ShowMouseClicks = showMouseClicks;
+        KeystrokeMode = keystrokeMode;
         RecordModifiers = recordModifiers;
         RecordVirtualKey = recordVirtualKey;
         ToggleUiModifiers = toggleUiModifiers;
@@ -47,7 +59,65 @@ public partial class HotkeySettingsWindow : Wpf.Window
         ScreenshotVirtualKey = screenshotVirtualKey;
         _applyCallback = applyCallback;
 
+        RefreshOverlayAndFpsUi();
         RefreshButtons();
+    }
+
+    private void RefreshOverlayAndFpsUi()
+    {
+        Fps15Btn.Tag = SelectedFps == 15 ? "Selected" : null;
+        Fps24Btn.Tag = SelectedFps == 24 ? "Selected" : null;
+        Fps30Btn.Tag = SelectedFps == 30 ? "Selected" : null;
+        Fps60Btn.Tag = SelectedFps == 60 ? "Selected" : null;
+
+        ShowMouseCursorCheck.IsChecked = ShowMouseCursor;
+        ShowMouseClicksCheck.IsChecked = ShowMouseClicks;
+
+        KeyOffBtn.Tag = KeystrokeMode == KeystrokeDisplayMode.Off ? "Selected" : null;
+        KeyShortcutsBtn.Tag = KeystrokeMode == KeystrokeDisplayMode.ShortcutsOnly ? "Selected" : null;
+        KeyAllBtn.Tag = KeystrokeMode == KeystrokeDisplayMode.AllKeys ? "Selected" : null;
+
+        KeystrokeHintText.Text = KeystrokeMode switch
+        {
+            KeystrokeDisplayMode.ShortcutsOnly => "推荐：仅显示组合键与功能键（如 Ctrl+C、↵），不录普通打字与密码",
+            KeystrokeDisplayMode.AllKeys => "显示全部按键，输入焦点的密码框将自动遮蔽为 •",
+            _ => "已关闭键盘输入显示"
+        };
+    }
+
+    private void CancelHotkeyCapture()
+    {
+        if (_capturing != CaptureTarget.None)
+        {
+            _capturing = CaptureTarget.None;
+            RefreshButtons();
+        }
+    }
+
+    private void FpsBtn_Click(object sender, Wpf.RoutedEventArgs e)
+    {
+        CancelHotkeyCapture();
+        if (ReferenceEquals(sender, Fps15Btn)) SelectedFps = 15;
+        else if (ReferenceEquals(sender, Fps24Btn)) SelectedFps = 24;
+        else if (ReferenceEquals(sender, Fps30Btn)) SelectedFps = 30;
+        else SelectedFps = 60;
+        RefreshOverlayAndFpsUi();
+    }
+
+    private void OverlayOptionCheck_Click(object sender, Wpf.RoutedEventArgs e)
+    {
+        CancelHotkeyCapture();
+        ShowMouseCursor = ShowMouseCursorCheck.IsChecked == true;
+        ShowMouseClicks = ShowMouseClicksCheck.IsChecked == true;
+    }
+
+    private void KeystrokeModeBtn_Click(object sender, Wpf.RoutedEventArgs e)
+    {
+        CancelHotkeyCapture();
+        if (ReferenceEquals(sender, KeyShortcutsBtn)) KeystrokeMode = KeystrokeDisplayMode.ShortcutsOnly;
+        else if (ReferenceEquals(sender, KeyAllBtn)) KeystrokeMode = KeystrokeDisplayMode.AllKeys;
+        else KeystrokeMode = KeystrokeDisplayMode.Off;
+        RefreshOverlayAndFpsUi();
     }
 
     private void RefreshButtons()
@@ -245,14 +315,19 @@ public partial class HotkeySettingsWindow : Wpf.Window
     private void ResetButton_Click(object sender, Wpf.RoutedEventArgs e)
     {
         _capturing = CaptureTarget.None;
+        SelectedFps = 60;
+        ShowMouseCursor = true;
+        ShowMouseClicks = false;
+        KeystrokeMode = KeystrokeDisplayMode.Off;
         RecordModifiers = Win32Interop.MOD_SHIFT;
         RecordVirtualKey = 0x70; // F1
         ToggleUiModifiers = Win32Interop.MOD_CONTROL | Win32Interop.MOD_ALT;
         ToggleUiVirtualKey = 0x48; // H
         ScreenshotModifiers = 0;
         ScreenshotVirtualKey = 0x70; // F1
+        RefreshOverlayAndFpsUi();
         RefreshButtons();
-        SetHint("已还原默认快捷键，点击「保存」生效", isError: false);
+        SetHint("已还原默认设置，点击「保存」生效", isError: false);
     }
 
     private void SaveButton_Click(object sender, Wpf.RoutedEventArgs e)

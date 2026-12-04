@@ -164,6 +164,8 @@ public partial class App : Wpf.Application
         string defaultShotKey = HotkeyFormatter.Format(defaultCfg.ScreenshotModifiers, defaultCfg.ScreenshotVirtualKey);
         string defaultRecKey = HotkeyFormatter.Format(defaultCfg.RecordModifiers, defaultCfg.RecordVirtualKey);
         if (defaultCfg.Fps != 60 || defaultCfg.AudioMode != AudioCaptureMode.Both ||
+            !defaultCfg.ShowMouseCursor || defaultCfg.ShowMouseClicks ||
+            defaultCfg.KeystrokeMode != KeystrokeDisplayMode.Off ||
             defaultShotKey != "F1" || defaultRecKey != "Shift+F1" ||
             string.IsNullOrWhiteSpace(defaultCfg.ScreenshotDirectory))
         {
@@ -189,6 +191,9 @@ public partial class App : Wpf.Application
                 ScreenshotVirtualKey = 0x41, // A
                 Fps = 60,
                 AudioMode = AudioCaptureMode.Both,
+                ShowMouseCursor = false,
+                ShowMouseClicks = true,
+                KeystrokeMode = KeystrokeDisplayMode.AllKeys,
                 OutputDirectory = tempRoot,
                 ScreenshotDirectory = tempRoot
             };
@@ -199,7 +204,10 @@ public partial class App : Wpf.Application
                 reloaded.ScreenshotModifiers == cfg.ScreenshotModifiers &&
                 reloaded.ScreenshotVirtualKey == cfg.ScreenshotVirtualKey &&
                 reloaded.Fps == 60 &&
-                reloaded.AudioMode == AudioCaptureMode.Both)
+                reloaded.AudioMode == AudioCaptureMode.Both &&
+                !reloaded.ShowMouseCursor &&
+                reloaded.ShowMouseClicks &&
+                reloaded.KeystrokeMode == KeystrokeDisplayMode.AllKeys)
             {
                 Pass("配置持久化", $"fps={reloaded.Fps}, audio={reloaded.AudioMode}, shotVk=0x{reloaded.ScreenshotVirtualKey:X2}");
             }
@@ -619,6 +627,179 @@ public partial class App : Wpf.Application
             else
             {
                 Fail("窗口吸附透明覆盖层过滤", $"normal={normalWinOk}, trans={transparentOverlayBlocked}, alpha0={zeroAlphaBlocked}, tool={untitledToolBlocked}");
+            }
+
+            // 10. 窗口吸附去标题栏与分层候选自测（客户区扣除 + UIA TitleBar 扣除 + 录屏粒度配置）
+            var stdWin = new CaptureRegion(100, 100, 800, 600);
+            bool clientCutOk = UiElementDetector.TryBuildClientContentRegion(stdWin, 101, 132, 899, 699, out CaptureRegion clientContent) &&
+                               clientContent == new CaptureRegion(101, 132, 798, 567);
+            bool customWinSkipped = !UiElementDetector.TryBuildClientContentRegion(stdWin, 101, 101, 899, 699, out _);
+
+            var modernWin = new CaptureRegion(100, 100, 1000, 700);
+            bool titleBarCutOk = UiElementDetector.TryBuildTitleBarExcludedRegion(modernWin, 100, 100, 1100, 140, out CaptureRegion bodyContent) &&
+                                 bodyContent == new CaptureRegion(100, 140, 1000, 660);
+            bool narrowBarIgnored = !UiElementDetector.TryBuildTitleBarExcludedRegion(modernWin, 100, 100, 400, 140, out _);
+            bool nonTopBarIgnored = !UiElementDetector.TryBuildTitleBarExcludedRegion(modernWin, 100, 200, 1100, 240, out _);
+
+            bool liveWin32Ok = true;
+            if (winList.Count > 0)
+            {
+                _ = Win32Interop.TryGetWindowClientRect(winList[0].Hwnd, out _);
+                _ = Win32Interop.EnumerateVisibleChildWindowRects(winList[0].Hwnd);
+            }
+            using var recDetector = new UiElementDetector(
+                winList,
+                (detVx, detVy, detVw, detVh),
+                Environment.ProcessId,
+                minElementWidth: 200,
+                minElementHeight: 150,
+                includeLeafControls: false);
+            List<CaptureRegion> recCandidates = recDetector.GetCandidateRegionsAt(detVx + detVw / 2, detVy + detVh / 2);
+
+            if (clientCutOk && customWinSkipped && titleBarCutOk && narrowBarIgnored && nonTopBarIgnored && liveWin32Ok && recCandidates is not null)
+            {
+                Pass("窗口吸附去标题栏与分层候选", $"client=OK, titleBar=OK, recCandidates={recCandidates.Count}");
+            }
+            else
+            {
+                Fail("窗口吸附去标题栏与分层候选", $"client={clientCutOk}/{customWinSkipped}, titleBar={titleBarCutOk}/{narrowBarIgnored}/{nonTopBarIgnored}");
+            }
+
+            // 11. 录屏键鼠可视化状态机与矢量渲染自测
+            var shortcutState = new InputOverlayState(new RecordingInputOverlayOptions(
+                ShowMouseCursor: true,
+                ShowMouseClicks: true,
+                KeystrokeMode: KeystrokeDisplayMode.ShortcutsOnly,
+                StopRecordModifiers: Win32Interop.MOD_SHIFT,
+                StopRecordVirtualKey: 0x70));
+
+            shortcutState.OnMouseButtonDown(MouseClickButton.Left, 120, 90, 100);
+            shortcutState.OnMouseButtonUp(MouseClickButton.Left, 120, 90, 150);
+            shortcutState.OnMouseButtonDown(MouseClickButton.Right, 180, 110, 200);
+            shortcutState.OnMouseButtonUp(MouseClickButton.Right, 180, 110, 480); // >=220ms generates release ripple
+            InputOverlaySnapshot clickSnap = shortcutState.CaptureSnapshot(500);
+            bool mouseStateOk = clickSnap.ShowMouseHighlight &&
+                                clickSnap.HeldButton is null &&
+                                clickSnap.Ripples.Count == 2 &&
+                                clickSnap.Ripples[0].Button == MouseClickButton.Right &&
+                                clickSnap.Ripples[1].IsRelease;
+
+            InputOverlaySnapshot expiredSnap = shortcutState.CaptureSnapshot(900);
+            bool mouseExpiredOk = expiredSnap.Ripples.Count == 0;
+
+            shortcutState.OnKeyDown(0x41, 0, 1000); // plain A ignored in ShortcutsOnly
+            shortcutState.OnKeyUp(0x41);
+            shortcutState.OnKeyDown(0x70, Win32Interop.MOD_SHIFT, 1020); // Shift+F1 stop hotkey ignored
+            shortcutState.OnKeyUp(0x70);
+            shortcutState.OnKeyDown(0x50, Win32Interop.MOD_CONTROL | Win32Interop.MOD_SHIFT, 1050); // Ctrl+Shift+P
+            shortcutState.OnKeyUp(0x50);
+            shortcutState.OnKeyDown(0x5A, Win32Interop.MOD_CONTROL, 1100); // Ctrl+Z #1
+            shortcutState.OnKeyDown(0x5A, Win32Interop.MOD_CONTROL, 1150); // OS key-repeat ignored while held
+            shortcutState.OnKeyUp(0x5A);
+            shortcutState.OnKeyDown(0x5A, Win32Interop.MOD_CONTROL, 1250); // Ctrl+Z #2 folded
+            shortcutState.OnKeyUp(0x5A);
+
+            InputOverlaySnapshot keySnap = shortcutState.CaptureSnapshot(1300);
+            bool shortcutStateOk = keySnap.Keystrokes.Count == 2 &&
+                                   keySnap.Keystrokes[0].KeyCaps.SequenceEqual(["Ctrl", "Shift", "P"]) &&
+                                   keySnap.Keystrokes[1].KeyCaps.SequenceEqual(["Ctrl", "Z"]) &&
+                                   keySnap.Keystrokes[1].RepeatCount == 2;
+
+            var allKeyState = new InputOverlayState(new RecordingInputOverlayOptions(
+                ShowMouseCursor: true,
+                ShowMouseClicks: false,
+                KeystrokeMode: KeystrokeDisplayMode.AllKeys));
+            allKeyState.OnKeyDown(0x48, 0, 100); // H
+            allKeyState.OnKeyUp(0x48);
+            allKeyState.OnKeyDown(0x49, 0, 180); // I
+            allKeyState.OnKeyUp(0x49);
+            allKeyState.OnKeyDown(0x41, 0, 260, isPasswordFocused: true); // masked •
+            allKeyState.OnKeyUp(0x41);
+            InputOverlaySnapshot allKeySnap = allKeyState.CaptureSnapshot(300);
+            bool allKeysOk = allKeySnap.Keystrokes.Count == 1 &&
+                             allKeySnap.Keystrokes[0].IsTextRun &&
+                             allKeySnap.Keystrokes[0].KeyCaps[0] == "HI•";
+
+            int drawnOverlayPixels = 0;
+            int narrowOverlayPixels = 0;
+            using (var overlayBmp = new Drawing.Bitmap(320, 200, DrawingImaging.PixelFormat.Format32bppArgb))
+            using (var overlayG = Drawing.Graphics.FromImage(overlayBmp))
+            using (var overlayRenderer = new InputOverlayRenderer())
+            {
+                overlayG.Clear(Drawing.Color.Black);
+                var renderSnap = new InputOverlaySnapshot(
+                    ShowMouseHighlight: true,
+                    HeldButton: new ActiveMouseHold(MouseClickButton.Left, 150),
+                    Ripples:
+                    [
+                        new MouseRipple(160, 100, MouseClickButton.Left, 100, 360, false),
+                        new MouseRipple(210, 90, MouseClickButton.Right, 120, 360, false)
+                    ],
+                    Keystrokes: keySnap.Keystrokes,
+                    NowMs: 220);
+
+                overlayRenderer.DrawMouseEffectsOnGraphics(overlayG, 0, 0, 320, 200, renderSnap, 160, 100, cursorVisible: true);
+                overlayRenderer.DrawKeystrokeHudOnGraphics(overlayG, 320, 200, renderSnap);
+
+                for (int py = 0; py < 200; py += 2)
+                {
+                    for (int px = 0; px < 320; px += 2)
+                    {
+                        Drawing.Color c = overlayBmp.GetPixel(px, py);
+                        if (c.R > 8 || c.G > 8 || c.B > 8) drawnOverlayPixels++;
+                    }
+                }
+
+                // Narrow region should drop older keystroke and keep newest centered without overflowing.
+                overlayG.Clear(Drawing.Color.Black);
+                overlayRenderer.DrawKeystrokeHudOnGraphics(overlayG, 150, 120, renderSnap);
+                for (int py = 70; py < 120; py += 2)
+                {
+                    for (int px = 0; px < 150; px += 2)
+                    {
+                        Drawing.Color c = overlayBmp.GetPixel(px, py);
+                        if (c.R > 8 || c.G > 8 || c.B > 8) narrowOverlayPixels++;
+                    }
+                }
+            }
+
+            // Reconcile stuck hold/key after UIPI elevated window release & verify tracker lifecycle.
+            shortcutState.OnMouseButtonDown(MouseClickButton.Left, 100, 100, 1400);
+            shortcutState.OnKeyDown(0x42, Win32Interop.MOD_CONTROL, 1410);
+            shortcutState.ReconcilePhysicalKeyStates(_ => false);
+            InputOverlaySnapshot reconciledSnap = shortcutState.CaptureSnapshot(1420);
+            shortcutState.OnKeyDown(0x42, Win32Interop.MOD_CONTROL, 1430);
+            InputOverlaySnapshot afterReconcileKey = shortcutState.CaptureSnapshot(1440);
+            bool reconcileOk = reconciledSnap.HeldButton is null &&
+                               afterReconcileKey.Keystrokes.Count == 2 &&
+                               afterReconcileKey.Keystrokes[^1].RepeatCount == 2;
+
+            bool trackerLifecycleOk;
+            var lifeSw = Stopwatch.StartNew();
+            using (var tracker = new InputOverlayTracker(new RecordingInputOverlayOptions(
+                ShowMouseCursor: true,
+                ShowMouseClicks: true,
+                KeystrokeMode: KeystrokeDisplayMode.ShortcutsOnly)))
+            {
+                InputOverlaySnapshot liveTrackerSnap = tracker.CaptureSnapshot();
+                trackerLifecycleOk = liveTrackerSnap.ShowMouseHighlight;
+            }
+            lifeSw.Stop();
+            trackerLifecycleOk = trackerLifecycleOk && lifeSw.ElapsedMilliseconds < 1500;
+
+            bool pwdClassOk = Win32Interop.IsPasswordEditWindow("Edit", 0x0020L) &&
+                              Win32Interop.IsPasswordEditWindow("RICHEDIT50W", 0x0020L) &&
+                              !Win32Interop.IsPasswordEditWindow("SysTreeView32", 0x0020L) &&
+                              !Win32Interop.IsPasswordEditWindow("Edit", 0x0000L);
+
+            if (mouseStateOk && mouseExpiredOk && shortcutStateOk && allKeysOk &&
+                drawnOverlayPixels > 120 && narrowOverlayPixels > 40 && reconcileOk && trackerLifecycleOk && pwdClassOk)
+            {
+                Pass("录屏键鼠可视化状态机与矢量渲染", $"ripples=OK, shortcuts=OK, allKeys=OK, tracker=OK, pixels={drawnOverlayPixels}");
+            }
+            else
+            {
+                Fail("录屏键鼠可视化状态机与矢量渲染", $"mouse={mouseStateOk}/{mouseExpiredOk}, shortcuts={shortcutStateOk}, allKeys={allKeysOk}, narrow={narrowOverlayPixels}, reconcile={reconcileOk}, tracker={trackerLifecycleOk}, pwdClass={pwdClassOk}");
             }
         }
         finally

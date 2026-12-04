@@ -526,6 +526,7 @@ internal sealed class ScreenRecorder : IDisposable
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
 
     private GdiScreenCapturer? _screenCapturer;
+    private InputOverlayTracker? _inputTracker;
     private AudioCaptureSession? _audioSession;
     private MfMp4Writer? _writer;
     private Stopwatch? _clock;
@@ -552,7 +553,8 @@ internal sealed class ScreenRecorder : IDisposable
         string outputDir,
         int fps = 30,
         CaptureRegion? region = null,
-        AudioCaptureMode audioMode = AudioCaptureMode.System)
+        AudioCaptureMode audioMode = AudioCaptureMode.System,
+        RecordingInputOverlayOptions? inputOverlayOptions = null)
     {
         await _lifecycleLock.WaitAsync().ConfigureAwait(false);
         try
@@ -579,18 +581,32 @@ internal sealed class ScreenRecorder : IDisposable
             string fileName = $"Rec_{DateTime.Now:yyyyMMdd_HHmmss}.mp4";
             string outputPath = Path.Combine(outputDir, fileName);
 
+            RecordingInputOverlayOptions overlayOpts = inputOverlayOptions ?? RecordingInputOverlayOptions.Default;
+            InputOverlayTracker? inputTracker = null;
             GdiScreenCapturer? capturer = null;
             AudioCaptureSession? audio = null;
             MfMp4Writer? writer = null;
 
             try
             {
-                capturer = new GdiScreenCapturer(targetRegion.X, targetRegion.Y, targetRegion.Width, targetRegion.Height);
+                if (overlayOpts.NeedsAnyOverlay)
+                {
+                    inputTracker = new InputOverlayTracker(overlayOpts);
+                }
+
+                capturer = new GdiScreenCapturer(
+                    targetRegion.X,
+                    targetRegion.Y,
+                    targetRegion.Width,
+                    targetRegion.Height,
+                    overlayOpts.ShowMouseCursor,
+                    inputTracker);
 
                 // Probe 1 frame before creating output file
                 if (!capturer.TryCaptureFrame(IntPtr.Zero, 0, out int probeErr))
                 {
                     capturer.Dispose();
+                    inputTracker?.Dispose();
                     return new RecordStartResult(false, null, null, $"无法读取桌面画面 (BitBlt 错误 {probeErr})");
                 }
 
@@ -641,6 +657,7 @@ internal sealed class ScreenRecorder : IDisposable
 
                 _isStopping = false;
                 _screenCapturer = capturer;
+                _inputTracker = inputTracker;
                 _audioSession = audio;
                 _writer = writer;
                 _clock = Stopwatch.StartNew();
@@ -678,6 +695,7 @@ internal sealed class ScreenRecorder : IDisposable
                 writer?.Dispose();
                 audio?.Dispose();
                 capturer?.Dispose();
+                inputTracker?.Dispose();
                 if (_timerPeriodActive)
                 {
                     MF.timeEndPeriod(1);
@@ -818,6 +836,9 @@ internal sealed class ScreenRecorder : IDisposable
                 _screenCapturer?.Dispose();
                 _screenCapturer = null;
 
+                _inputTracker?.Dispose();
+                _inputTracker = null;
+
                 if (_writer is not null)
                 {
                     int coHr = MF.CoInitializeEx(IntPtr.Zero, MF.COINIT_MULTITHREADED);
@@ -899,6 +920,7 @@ internal sealed class ScreenRecorder : IDisposable
 
         _audioSession?.Dispose();
         _screenCapturer?.Dispose();
+        _inputTracker?.Dispose();
         _writer?.Dispose();
         _cts?.Dispose();
 

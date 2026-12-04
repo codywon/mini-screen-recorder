@@ -615,6 +615,8 @@ public partial class ScreenshotOverlayWindow : Wpf.Window
             _candidateIndex = Math.Max(0, _candidateIndex - 1);
         }
 
+        _pendingSubRegion = null;
+        _subRegionStabilizeTimer.Stop();
         _hoverCandidate = _hoverCandidates[_candidateIndex];
         RenderRegion(_hoverCandidate, showHandlesAndToolbar: false);
     }
@@ -637,6 +639,8 @@ public partial class ScreenshotOverlayWindow : Wpf.Window
 
         if (_phase == OverlayPhase.Hovering)
         {
+            _pendingSubRegion = null;
+            _subRegionStabilizeTimer.Stop();
             _dragStartPhys = pt;
             _phase = OverlayPhase.Drawing;
             CaptureMouse();

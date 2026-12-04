@@ -11,6 +11,7 @@
         Cursor="Cross"
         Loaded="Window_Loaded"
         PreviewKeyDown="Window_PreviewKeyDown"
+        PreviewMouseWheel="Window_PreviewMouseWheel"
         MouseLeftButtonDown="Window_MouseLeftButtonDown"
         MouseMove="Window_MouseMove"
         MouseLeftButtonUp="Window_MouseLeftButtonUp"
@@ -183,7 +184,7 @@
                 Padding="14,6"
                 IsHitTestVisible="False">
             <TextBlock x:Name="HintPillText"
-                       Text="点击锁定窗口或拖动框选 · Esc 取消 · 右键恢复全屏"
+                       Text="点击锁定窗口或拖动框选 · 滚轮切整窗 · Esc 取消 · 右键恢复全屏"
                        Foreground="#E2E8F0"
                        FontSize="12.5" />
         </Border>
