@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -58,7 +57,8 @@ public partial class ScreenshotOverlayWindow : Wpf.Window
 
     private readonly ScreenSnapshot _snapshot;
     private readonly UiElementDetector _detector;
-    private readonly string _defaultSaveDir;
+    private readonly Func<string?> _getSaveDir;
+    private readonly Action<string> _onFileSaved;
     private readonly Shapes.Ellipse[] _handles;
     private readonly Imaging.WriteableBitmap _magnifierBitmap;
     private readonly byte[] _magnifierBuffer = new byte[MagnifierPatchWidth * MagnifierPatchHeight * 4];
@@ -126,12 +126,14 @@ public partial class ScreenshotOverlayWindow : Wpf.Window
     internal ScreenshotOverlayWindow(
         ScreenSnapshot snapshot,
         IReadOnlyList<(IntPtr Hwnd, int X, int Y, int Width, int Height)> topWindows,
-        string defaultSaveDir)
+        Func<string?> getSaveDir,
+        Action<string> onFileSaved)
     {
         InitializeComponent();
 
         _snapshot = snapshot;
-        _defaultSaveDir = defaultSaveDir;
+        _getSaveDir = getSaveDir;
+        _onFileSaved = onFileSaved;
         _virtualBounds = (snapshot.VirtualX, snapshot.VirtualY, snapshot.Width, snapshot.Height);
         _detector = new UiElementDetector(topWindows, _virtualBounds, Environment.ProcessId);
         _handles = [HandleTL, HandleT, HandleTR, HandleR, HandleBR, HandleB, HandleBL, HandleL];
@@ -1638,31 +1640,25 @@ public partial class ScreenshotOverlayWindow : Wpf.Window
         if (_phase != OverlayPhase.Editing) return;
 
         Imaging.BitmapSource bitmap = RenderFinalSelectionBitmap();
-        Directory.CreateDirectory(_defaultSaveDir);
-        var dialog = new Microsoft.Win32.SaveFileDialog
+        if (!ScreenshotSaveHelper.TrySavePngWithDialog(
+                this,
+                bitmap,
+                "Shot",
+                _getSaveDir,
+                _onFileSaved,
+                out string? savedPath,
+                out string? errorMessage))
         {
-            InitialDirectory = _defaultSaveDir,
-            FileName = $"Shot_{DateTime.Now:yyyyMMdd_HHmmss}.png",
-            Filter = "PNG 图片 (*.png)|*.png",
-            DefaultExt = ".png",
-            AddExtension = true
-        };
-
-        if (dialog.ShowDialog(this) != true)
-        {
+            if (!string.IsNullOrWhiteSpace(errorMessage))
+            {
+                FlashToast($"保存失败：{errorMessage}");
+            }
             return;
-        }
-
-        var encoder = new Imaging.PngBitmapEncoder();
-        encoder.Frames.Add(Imaging.BitmapFrame.Create(bitmap));
-        using (FileStream fs = File.Create(dialog.FileName))
-        {
-            encoder.Save(fs);
         }
 
         SelectedRegion = _editRect;
         ResultBitmap = bitmap;
-        SavedFilePath = dialog.FileName;
+        SavedFilePath = savedPath;
         Outcome = ScreenshotOverlayOutcome.Saved;
         DialogResult = true;
         Close();

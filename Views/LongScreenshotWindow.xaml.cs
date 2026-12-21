@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using MiniRec.Native;
@@ -26,7 +25,8 @@ public partial class LongScreenshotWindow : Wpf.Window
     private const int AutoStopStaticThreshold = 4;
 
     private readonly CaptureRegion _region;
-    private readonly string _defaultSaveDir;
+    private readonly Func<string?> _getSaveDir;
+    private readonly Action<string> _onFileSaved;
     private readonly DispatcherTimer _captureTimer = new();
     private LongScreenshotStitcher _stitcher;
     private RegionGuideWindow? _guideWindow;
@@ -40,12 +40,13 @@ public partial class LongScreenshotWindow : Wpf.Window
     internal Imaging.BitmapSource? ResultBitmap { get; private set; }
     internal string? SavedFilePath { get; private set; }
 
-    internal LongScreenshotWindow(CaptureRegion region, string defaultSaveDir)
+    internal LongScreenshotWindow(CaptureRegion region, Func<string?> getSaveDir, Action<string> onFileSaved)
     {
         InitializeComponent();
 
         _region = region;
-        _defaultSaveDir = defaultSaveDir;
+        _getSaveDir = getSaveDir;
+        _onFileSaved = onFileSaved;
         _stitcher = new LongScreenshotStitcher(region.Width, region.Height);
 
         _captureTimer.Interval = TimeSpan.FromMilliseconds(ManualPollIntervalMs);
@@ -331,31 +332,25 @@ public partial class LongScreenshotWindow : Wpf.Window
         SetAutoScrolling(false);
 
         Imaging.BitmapSource bmp = _stitcher.BuildFinalBitmap();
-        Directory.CreateDirectory(_defaultSaveDir);
-        var dialog = new Microsoft.Win32.SaveFileDialog
+        if (!ScreenshotSaveHelper.TrySavePngWithDialog(
+                this,
+                bmp,
+                "LongShot",
+                _getSaveDir,
+                _onFileSaved,
+                out string? savedPath,
+                out string? errorMessage))
         {
-            InitialDirectory = _defaultSaveDir,
-            FileName = $"LongShot_{DateTime.Now:yyyyMMdd_HHmmss}.png",
-            Filter = "PNG 图片 (*.png)|*.png",
-            DefaultExt = ".png",
-            AddExtension = true
-        };
-
-        if (dialog.ShowDialog(this) != true)
-        {
+            if (!string.IsNullOrWhiteSpace(errorMessage))
+            {
+                HintText.Text = $"保存失败：{errorMessage}";
+            }
             _captureTimer.Start();
             return;
         }
 
-        var encoder = new Imaging.PngBitmapEncoder();
-        encoder.Frames.Add(Imaging.BitmapFrame.Create(bmp));
-        using (FileStream fs = File.Create(dialog.FileName))
-        {
-            encoder.Save(fs);
-        }
-
         ResultBitmap = bmp;
-        SavedFilePath = dialog.FileName;
+        SavedFilePath = savedPath;
         Outcome = LongScreenshotOutcome.Saved;
         DialogResult = true;
         Close();

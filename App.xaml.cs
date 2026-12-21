@@ -219,6 +219,46 @@ public partial class App : Wpf.Application
                 Fail("配置持久化", "读取回来的配置与写入不一致");
             }
 
+            // 4.1 截图保存目录记忆、路径等价去重与已删目录降级
+            string savedSubDir = Path.Combine(tempRoot, "CustomShots");
+            Directory.CreateDirectory(savedSubDir);
+            string deletedDir = Path.Combine(tempRoot, "DeletedShots");
+            string fallbackDefault = Path.Combine(tempRoot, "DefaultFallback");
+
+            string resolvedExisting = ScreenshotSaveHelper.ResolveInitialDirectory(savedSubDir, fallbackDefault);
+            string resolvedFallback = ScreenshotSaveHelper.ResolveInitialDirectory(deletedDir, fallbackDefault);
+            bool extractedOk = ScreenshotSaveHelper.TryExtractDirectory(Path.Combine(savedSubDir, "Shot_1.png"), out string extractedDir);
+            bool sameDirCaseAndSlash = extractedOk &&
+                ScreenshotSaveHelper.AreSameDirectory(extractedDir, savedSubDir.ToLowerInvariant() + Path.DirectorySeparatorChar);
+
+            string driveRoot = Path.GetPathRoot(tempRoot)!;
+            bool rootExtractedOk = ScreenshotSaveHelper.TryExtractDirectory(Path.Combine(driveRoot, "Shot_root.png"), out string rootExtracted) &&
+                ScreenshotSaveHelper.AreSameDirectory(rootExtracted, driveRoot) &&
+                string.Equals(rootExtracted, driveRoot, StringComparison.OrdinalIgnoreCase);
+            bool invalidFallbackOk = ScreenshotSaveHelper.AreSameDirectory(
+                ScreenshotSaveHelper.ResolveInitialDirectory(@"C:\bad|dir", fallbackDefault),
+                fallbackDefault);
+
+            cfg.ScreenshotDirectory = extractedDir;
+            store.Save(cfg);
+            AppConfig reloadedShotDir = store.Load();
+
+            if (ScreenshotSaveHelper.AreSameDirectory(resolvedExisting, savedSubDir) &&
+                ScreenshotSaveHelper.AreSameDirectory(resolvedFallback, fallbackDefault) &&
+                !Directory.Exists(deletedDir) &&
+                Directory.Exists(fallbackDefault) &&
+                sameDirCaseAndSlash &&
+                rootExtractedOk &&
+                invalidFallbackOk &&
+                ScreenshotSaveHelper.AreSameDirectory(reloadedShotDir.ScreenshotDirectory, extractedDir))
+            {
+                Pass("截图保存目录记忆与降级", "existing=OK, fallback=OK, dedup=OK, root+invalid=OK");
+            }
+            else
+            {
+                Fail("截图保存目录记忆与降级", $"existing={resolvedExisting}, fallback={resolvedFallback}, rootOk={rootExtractedOk}, invalidOk={invalidFallbackOk}");
+            }
+
             // 4.5 冻结截图快照、取色裁剪与 UIA 探测校验
             byte[] snapBuf = new byte[16 * 16 * 4];
             for (int y = 0; y < 16; y++)

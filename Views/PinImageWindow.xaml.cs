@@ -1,4 +1,3 @@
-using System.IO;
 using Controls = System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -23,7 +22,8 @@ public partial class PinImageWindow : Wpf.Window
 
     private readonly Imaging.BitmapSource _bitmap;
     private readonly CaptureRegion _initialPhysRegion;
-    private readonly string _defaultSaveDir;
+    private readonly Func<string?> _getSaveDir;
+    private readonly Action<string> _onFileSaved;
     private readonly DispatcherTimer _hudTimer = new() { Interval = TimeSpan.FromSeconds(1.2) };
 
     private IntPtr _hwnd;
@@ -49,13 +49,15 @@ public partial class PinImageWindow : Wpf.Window
     internal PinImageWindow(
         Imaging.BitmapSource bitmap,
         CaptureRegion initialPhysRegion,
-        string defaultSaveDir)
+        Func<string?> getSaveDir,
+        Action<string> onFileSaved)
     {
         InitializeComponent();
 
         _bitmap = bitmap;
         _initialPhysRegion = initialPhysRegion;
-        _defaultSaveDir = defaultSaveDir;
+        _getSaveDir = getSaveDir;
+        _onFileSaved = onFileSaved;
 
         PinImage.Source = _bitmap;
         _baseDipW = Math.Max(16, _bitmap.PixelWidth);
@@ -432,27 +434,22 @@ public partial class PinImageWindow : Wpf.Window
 
     private void SaveImage()
     {
-        Directory.CreateDirectory(_defaultSaveDir);
-        var dialog = new Microsoft.Win32.SaveFileDialog
+        if (!ScreenshotSaveHelper.TrySavePngWithDialog(
+                this,
+                _bitmap,
+                "Pin",
+                _getSaveDir,
+                _onFileSaved,
+                out _,
+                out string? errorMessage))
         {
-            InitialDirectory = _defaultSaveDir,
-            FileName = $"Pin_{DateTime.Now:yyyyMMdd_HHmmss}.png",
-            Filter = "PNG 图片 (*.png)|*.png",
-            DefaultExt = ".png",
-            AddExtension = true
-        };
-
-        if (dialog.ShowDialog(this) != true)
-        {
+            if (!string.IsNullOrWhiteSpace(errorMessage))
+            {
+                ShowHud($"保存失败：{errorMessage}");
+            }
             return;
         }
 
-        var encoder = new Imaging.PngBitmapEncoder();
-        encoder.Frames.Add(Imaging.BitmapFrame.Create(_bitmap));
-        using (FileStream fs = File.Create(dialog.FileName))
-        {
-            encoder.Save(fs);
-        }
         ShowHud("已保存 PNG");
     }
 

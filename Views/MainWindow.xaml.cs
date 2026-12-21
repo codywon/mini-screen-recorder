@@ -700,7 +700,7 @@ public partial class MainWindow : Wpf.Window
             List<(IntPtr Hwnd, int X, int Y, int Width, int Height)> topWindows =
                 Win32Interop.EnumerateVisibleWindowsWithHwnd(Environment.ProcessId);
 
-            overlay = new ScreenshotOverlayWindow(snapshot, topWindows, _config.ScreenshotDirectory);
+            overlay = new ScreenshotOverlayWindow(snapshot, topWindows, GetScreenshotSaveDirectory, RememberScreenshotSaved);
             overlay.ShowDialog();
         }
         catch (Exception ex)
@@ -738,7 +738,7 @@ public partial class MainWindow : Wpf.Window
                 break;
 
             case ScreenshotOverlayOutcome.Pinned when overlay.ResultBitmap is not null && overlay.SelectedRegion is not null:
-                var pin = new PinImageWindow(overlay.ResultBitmap, overlay.SelectedRegion, _config.ScreenshotDirectory);
+                var pin = new PinImageWindow(overlay.ResultBitmap, overlay.SelectedRegion, GetScreenshotSaveDirectory, RememberScreenshotSaved);
                 pin.CloseAllRequested += CloseAllPinWindows;
                 pin.Closed += (_, _) =>
                 {
@@ -797,7 +797,7 @@ public partial class MainWindow : Wpf.Window
             Hide();
         }
 
-        var longWin = new LongScreenshotWindow(region, _config.ScreenshotDirectory);
+        var longWin = new LongScreenshotWindow(region, GetScreenshotSaveDirectory, RememberScreenshotSaved);
         longWin.ShowDialog();
 
         if (wasVisible)
@@ -831,7 +831,7 @@ public partial class MainWindow : Wpf.Window
                     pinH = maxPinH;
                 }
                 var pinRegion = new CaptureRegion(region.X, Math.Max(20, region.Y), pinW, pinH);
-                var pin = new PinImageWindow(longWin.ResultBitmap, pinRegion, _config.ScreenshotDirectory);
+                var pin = new PinImageWindow(longWin.ResultBitmap, pinRegion, GetScreenshotSaveDirectory, RememberScreenshotSaved);
                 pin.CloseAllRequested += CloseAllPinWindows;
                 pin.Closed += (_, _) =>
                 {
@@ -842,6 +842,31 @@ public partial class MainWindow : Wpf.Window
                 SyncTrayState();
                 pin.Show();
                 break;
+        }
+    }
+
+    private string GetScreenshotSaveDirectory() => _config.ScreenshotDirectory;
+
+    private void RememberScreenshotSaved(string savedFilePath)
+    {
+        if (!ScreenshotSaveHelper.TryExtractDirectory(savedFilePath, out string newDir))
+        {
+            return;
+        }
+
+        if (ScreenshotSaveHelper.AreSameDirectory(_config.ScreenshotDirectory, newDir))
+        {
+            return;
+        }
+
+        _config.ScreenshotDirectory = newDir;
+        try
+        {
+            _configStore.Save(_config);
+        }
+        catch
+        {
+            // Ignore config write errors so successful image save is never interrupted.
         }
     }
 
